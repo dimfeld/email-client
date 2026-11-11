@@ -98,13 +98,44 @@ export function hasRemoteImages(html: string): boolean {
   );
 }
 
+/**
+ * Replaces `cid:` references with the URLs of the stored attachments. The result also has the
+ * CSP sources for those URLs, so that the frame can load them without remote images.
+ */
+export function replaceInlineImages(
+  html: string,
+  inlineImages: Record<string, string>
+): { html: string; sources: string[] } {
+  const sources = new Set<string>();
+  const result = html.replace(/\bcid:([^"'\s)>]+)/gi, (match, id: string) => {
+    let url = inlineImages[id];
+    if (!url) {
+      try {
+        url = inlineImages[decodeURIComponent(id)];
+      } catch {
+        // Not URL encoded.
+      }
+    }
+    if (!url) return match;
+    const parsed = new URL(url);
+    sources.add(`${parsed.origin}${parsed.pathname.replace(/[^/]*$/, '')}`);
+    return url;
+  });
+  return { html: result, sources: [...sources] };
+}
+
 export function buildEmailDocument(
   html: string,
   allowRemoteImages: boolean,
   colorMode: EmailColorMode,
-  hideQuotes = false
+  hideQuotes = false,
+  inlineImages: Record<string, string> = {}
 ): string {
-  const imageSources = allowRemoteImages ? 'data: https: http:' : 'data:';
+  const inline = replaceInlineImages(html, inlineImages);
+  html = inline.html;
+  const imageSources = [allowRemoteImages ? 'data: https: http:' : 'data:', ...inline.sources].join(
+    ' '
+  );
   /*
    * An inverted email renders light but looks dark. It takes the dark <picture> sources,
    * because media is inverted again and shows as designed on the dark result.

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
-import type { IncomingEmail } from './types';
+import type { IncomingAttachment, IncomingEmail } from './types';
 
 export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
@@ -323,10 +323,12 @@ export async function googleApiRequest<T>(
   }
 }
 
-type GmailPart = {
+export type GmailPart = {
+  partId?: string;
   mimeType?: string;
+  filename?: string;
   headers?: Array<{ name?: string; value?: string }>;
-  body?: { data?: string };
+  body?: { data?: string; attachmentId?: string; size?: number };
   parts?: GmailPart[];
 };
 
@@ -346,6 +348,49 @@ function mimeBody(part: GmailPart, type: 'text/plain' | 'text/html'): string | u
     const body = mimeBody(child, type);
     if (body !== undefined) return body;
   }
+}
+
+/** Lists the parts that have a file: parts with a filename, and inline parts with a Content-ID. */
+export function gmailAttachmentParts(part: GmailPart, result: IncomingAttachment[] = []) {
+  const mimeType = (part.mimeType ?? 'application/octet-stream').toLowerCase();
+  const filename = part.filename?.trim() ?? '';
+  const contentId = header(part, 'content-id')?.trim().replace(/^<|>$/g, '').trim();
+  const hasContent = Boolean(part.body?.attachmentId || part.body?.data);
+  const isFile =
+    !mimeType.startsWith('multipart/') &&
+    hasContent &&
+    part.partId !== undefined &&
+    (filename !== '' ||
+      (Boolean(contentId) && !mimeType.startsWith('text/')) ||
+      isAttachment(part));
+  if (isFile) {
+    const disposition = header(part, 'content-disposition')?.trim() ?? '';
+    result.push({
+      partId: part.partId!,
+      filename: filename || `attachment-${part.partId}${extensionFor(mimeType)}`,
+      mimeType,
+      size: part.body?.size ?? 0,
+      gmailAttachmentId: part.body?.attachmentId,
+      data: part.body?.attachmentId ? undefined : part.body?.data,
+      contentId: contentId || undefined,
+      inline: /^inline(?:;|$)/i.test(disposition) || (!disposition && Boolean(contentId)),
+    });
+  }
+  for (const child of part.parts ?? []) gmailAttachmentParts(child, result);
+  return result;
+}
+
+function extensionFor(mimeType: string): string {
+  const known: Record<string, string> = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/gif': '.gif',
+    'image/webp': '.webp',
+    'application/pdf': '.pdf',
+    'text/calendar': '.ics',
+    'message/rfc822': '.eml',
+  };
+  return known[mimeType] ?? '';
 }
 
 export function normalizeGmailMessage(value: unknown): IncomingEmail {
@@ -382,6 +427,7 @@ export function normalizeGmailMessage(value: unknown): IncomingEmail {
     labels: Array.isArray(message.labelIds)
       ? message.labelIds.filter((item): item is string => typeof item === 'string')
       : [],
+    attachments: gmailAttachmentParts(payload),
   };
 }
 

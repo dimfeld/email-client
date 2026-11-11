@@ -9,6 +9,7 @@ export const stateScopes = [
   'drafts',
   'backfill',
   'pim',
+  'attachments',
 ] as const;
 export type StateScope = (typeof stateScopes)[number] | 'all';
 

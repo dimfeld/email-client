@@ -3,6 +3,22 @@ export type { Category, CategoryLevel } from '$lib/categories';
 
 export type EmailCategory = string;
 
+/** One MIME part of a Gmail message that has a file. */
+export type IncomingAttachment = {
+  /** The Gmail part ID, for example `1.2`. It is the same for each download of the message. */
+  partId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  /** Gmail gives the ID for `messages.attachments.get`. Small parts have `data` instead. */
+  gmailAttachmentId?: string;
+  /** base64url content of a small part. */
+  data?: string;
+  /** The Content-ID header without angle brackets. HTML refers to it as `cid:`. */
+  contentId?: string;
+  inline: boolean;
+};
+
 export type IncomingEmail = {
   id: string;
   threadId?: string;
@@ -16,6 +32,8 @@ export type IncomingEmail = {
   bodyTruncated?: boolean;
   labels?: string[];
   headers?: Record<string, string>;
+  /** Undefined means that the source did not give the MIME parts. Stored attachments do not change. */
+  attachments?: IncomingAttachment[];
 };
 
 export type GmailWatchPayload = {
@@ -89,6 +107,19 @@ export type StoredEmail = {
   importanceConfidence: number | null;
   classificationError: string | null;
   deletedAt: string | null;
+  attachments?: EmailAttachment[];
+};
+
+export type EmailAttachment = {
+  id: number;
+  filename: string;
+  mimeType: string;
+  size: number;
+  contentId: string | null;
+  inline: boolean;
+  /** stored: the file is on the server. removed: a person deleted the local copy. */
+  status: 'pending' | 'stored' | 'removed' | 'failed';
+  error: string | null;
 };
 
 export type EmailSummary = Pick<

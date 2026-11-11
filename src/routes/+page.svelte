@@ -31,6 +31,7 @@
     quotedHtmlSelector,
   } from '$lib/email-html';
   import { splitQuotedReply } from '$lib/quoted-reply';
+  import { attachmentUrl, formatBytes, inlineImageUrls, listedAttachments } from '$lib/attachments';
   import { allowsRemoteImages, senderAddress, senderDomain } from '$lib/remote-images';
   import {
     getMailAccounts,
@@ -1104,6 +1105,10 @@
           })
         );
       }
+      // Downloads change the attachment status in the open thread.
+      else if (scopes.has('attachments') && selectedId !== null) {
+        tasks.push(getSelectedThread({ account: selectedAccount, id: selectedId }).refresh());
+      }
       if (scopes.has('categories')) tasks.push(getMailCategories().refresh());
       if (scopes.has('calendar')) {
         const account = selectedAccount;
@@ -1536,6 +1541,7 @@
                 : selectedEmail.fromAddress}
               {@const fromAddress = senderAddress(from)}
               {@const showMessageDetails = messageDetailsIds.has(selectedEmail.id)}
+              {@const files = listedAttachments(selectedEmail.attachments, selectedEmail.bodyHtml)}
               <article
                 {@attach attachReadingContent}
                 {@attach threadId !== null && selectedEmail.id === latestId
@@ -1870,7 +1876,8 @@
                         selectedEmail.bodyHtml,
                         remoteImagesAllowed(selectedEmail),
                         colorMode,
-                        hasQuotes
+                        hasQuotes,
+                        inlineImageUrls(selectedEmail.attachments, page.url.origin)
                       )}
                       {@attach messageFrame}
                     ></iframe>
@@ -1895,6 +1902,42 @@
                   {:else}
                     <div class="message-body">{text}</div>
                   {/if}
+                {/if}
+                {#if files.length > 0}
+                  <ul class="attachment-list" aria-label="Attachments">
+                    {#each files as file (file.id)}
+                      <li class="attachment-item">
+                        <a
+                          class="attachment-open"
+                          href={attachmentUrl(file.id)}
+                          target="_blank"
+                          rel="noopener"
+                          title={file.status === 'stored'
+                            ? `Open ${file.filename}`
+                            : `Open ${file.filename} from Gmail`}
+                        >
+                          <Icon name="attachment" />
+                          <span class="attachment-name">{file.filename}</span>
+                          <span class="attachment-meta"
+                            >{formatBytes(file.size)}{file.status === 'stored'
+                              ? ''
+                              : file.status === 'removed'
+                                ? ' · in Gmail only'
+                                : file.status === 'failed'
+                                  ? ' · download failed'
+                                  : ' · downloading'}</span
+                          >
+                        </a>
+                        <a
+                          class="attachment-download"
+                          href={attachmentUrl(file.id, true)}
+                          download={file.filename}
+                          aria-label={`Download ${file.filename}`}
+                          title="Download"><Icon name="download" /></a
+                        >
+                      </li>
+                    {/each}
+                  </ul>
                 {/if}
                 {#if selectedEmail.bodyTruncated}<p class="notice">
                     Only part of this message was downloaded.
@@ -2674,6 +2717,59 @@
     .html-message {
       transition: none;
     }
+  }
+  .attachment-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 20px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .attachment-item {
+    display: flex;
+    align-items: stretch;
+    max-width: 100%;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    font-size: var(--text-sm);
+  }
+  .attachment-item:hover {
+    border-color: var(--color-border-hover);
+  }
+  .attachment-item a {
+    display: flex;
+    align-items: center;
+    color: var(--color-text);
+    text-decoration: none;
+  }
+  .attachment-open {
+    gap: 8px;
+    min-width: 0;
+    padding: 8px 10px;
+  }
+  .attachment-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .attachment-meta {
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+  }
+  .attachment-download {
+    padding: 8px 10px;
+    border-left: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+  }
+  .attachment-item a:hover {
+    background: var(--color-surface-hover);
+  }
+  .attachment-item a:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
   }
   .notice {
     margin-top: 20px;

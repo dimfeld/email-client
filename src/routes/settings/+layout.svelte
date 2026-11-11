@@ -10,6 +10,7 @@
     { href: '/settings/remote-images', label: 'Remote images' },
     { href: '/settings/calendars', label: 'Mail sidebar calendars' },
     { href: '/settings/import', label: 'Historical import' },
+    { href: '/settings/attachments', label: 'Attachments' },
     { href: '/settings/categories', label: 'Categories' },
     { href: '/settings/notifications', label: 'Notifications' },
   ];

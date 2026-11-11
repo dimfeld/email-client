@@ -170,6 +170,12 @@ The initial request delay uses the existing Google sync delay of 0.25 seconds. Y
 
 Select **Classify imported messages with Jev** to classify mail during the import. This uses your TypeSafe API account. Otherwise, mail is downloaded and indexed without model calls. Archived mail stays outside the inbox and appears in search. A connection or classification error keeps the task and its progress for review and resume.
 
+## Attachments
+
+The server downloads the attachments of each message from Gmail and keeps a copy on disk. The files are in `ATTACHMENTS_PATH`, or in an `attachments` directory next to the database when `ATTACHMENTS_PATH` is empty. The newest messages download first. For messages that were stored before attachment support, the server finds the attachments with a Gmail `has:attachment` search and reads only those messages.
+
+The reading pane lists the attachments below each message and shows inline images in the message. To free space, open **Settings > Attachments**. You can remove the attachments of messages before a date, remove the largest attachments until the total is below a limit, or remove selected files. The messages stay. When you open a removed attachment, the server gets it from Gmail again but does not keep a copy. Select **Download again** to keep a copy again.
+
 ## Compose and send email
 
 Select **Compose** in the inbox, select a contact email address, or use **Reply**, **Reply all**, or **Forward** in the reader. The popup stays open when you use other parts of the app. You can minimize or expand it.

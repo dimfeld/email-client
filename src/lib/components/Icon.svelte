@@ -29,6 +29,8 @@
     grip: 'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',
     todo: 'M4 4h16v16H4zM8 12l3 3 5-6',
     note: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5',
+    attachment: 'M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7',
+    download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
     more: 'M5 12m-1 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0M12 12m-1 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0M19 12m-1 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
   } as const;
   export type IconName = keyof typeof paths;

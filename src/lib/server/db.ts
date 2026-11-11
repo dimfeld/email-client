@@ -28,6 +28,13 @@ import type { RemoteImageRule } from '$lib/remote-images';
 import type { ImportanceRule } from '$lib/importance-rules';
 import type { GmailMessageAction } from './gmail-actions';
 import { canRespondToEvent } from '$lib/calendar-response';
+import {
+  deleteAttachmentFile,
+  listAttachmentsForEmails,
+  migrateAttachmentSchema,
+  saveAttachmentMetadata,
+  writeInlineAttachments,
+} from './attachment-store';
 
 const defaultPath = resolve(process.env.DATABASE_PATH ?? 'data/email-check.sqlite');
 let sharedDatabase: DatabaseSync | undefined;
@@ -296,6 +303,7 @@ export function createDatabase(path = defaultPath): DatabaseSync {
   database.exec(snoozeSchema);
   database.exec(pimSchema);
   migratePimSchema(database);
+  migrateAttachmentSchema(database);
   const accountColumns = database.prepare('PRAGMA table_info(accounts)').all() as Array<{
     name: string;
   }>;
@@ -1815,7 +1823,10 @@ export function upsertEmails(
       classification_error = CASE WHEN emails.content_hash = excluded.content_hash THEN emails.classification_error ELSE NULL END,
       updated_at = excluded.updated_at,
       deleted_at = excluded.deleted_at
+    RETURNING id
   `);
+  const inlineAttachments: Parameters<typeof writeInlineAttachments>[1] = [];
+  const removedAttachmentFiles: string[] = [];
 
   withTransaction(database, 'mail', () => {
     for (const email of emails) {
@@ -1826,7 +1837,7 @@ export function upsertEmails(
         category: string | null;
         first_seen_at: string;
       } | null;
-      insert.run({
+      const inserted = insert.get({
         $account: accountEmail,
         $gmailId: email.id,
         $headers: JSON.stringify(email.headers ?? {}),
@@ -1846,7 +1857,12 @@ export function upsertEmails(
         $sortTime: emailSortTime(email.date, prior?.first_seen_at ?? now),
         $contentHash: contentHash,
         $now: now,
-      });
+      }) as { id: number };
+      if (email.attachments) {
+        const saved = saveAttachmentMetadata(database, inserted.id, email.attachments);
+        inlineAttachments.push(...saved.inline);
+        removedAttachmentFiles.push(...saved.removedFiles);
+      }
       if (
         !email.labels?.includes('SENT') &&
         !email.labels?.some((label) => label === 'TRASH' || label === 'SPAM') &&
@@ -1856,6 +1872,8 @@ export function upsertEmails(
         needsClassification.push(email);
     }
   });
+  writeInlineAttachments(database, inlineAttachments);
+  for (const path of removedAttachmentFiles) deleteAttachmentFile(path);
   return needsClassification;
 }
 
@@ -2166,11 +2184,17 @@ export function getThreadEmails(
     | { account_email: string; thread_key: string }
     | undefined;
   if (!selected) return [];
-  return database
+  const emails = database
     .prepare(`SELECT * FROM emails WHERE account_email = ? AND thread_key = ?
     AND deleted_at IS NULL ORDER BY sort_time, id`)
     .all(selected.account_email, selected.thread_key)
     .map(emailFromRow);
+  const attachments = listAttachmentsForEmails(
+    database,
+    emails.map((email) => email.id)
+  );
+  for (const email of emails) email.attachments = attachments.get(email.id) ?? [];
+  return emails;
 }
 
 export function getThreadActionTargets(

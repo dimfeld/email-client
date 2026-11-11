@@ -112,3 +112,17 @@ describe('email HTML documents', () => {
     expect(buildEmailDocument(html, false, 'dark')).not.toContain('.gmail_quote,');
   });
 });
+
+describe('inline images', () => {
+  it('replaces cid references with attachment URLs and allows them in the CSP', async () => {
+    const { replaceInlineImages, buildEmailDocument } = await import('./email-html');
+    const urls = { 'logo@x': 'http://127.0.0.1:3000/attachments/7' };
+    expect(replaceInlineImages('<img src="cid:logo@x"><img src="cid:other">', urls)).toEqual({
+      html: '<img src="http://127.0.0.1:3000/attachments/7"><img src="cid:other">',
+      sources: ['http://127.0.0.1:3000/attachments/'],
+    });
+    expect(buildEmailDocument('<img src="cid:logo%40x">', false, 'light', false, urls)).toContain(
+      'img-src data: http://127.0.0.1:3000/attachments/;'
+    );
+  });
+});
