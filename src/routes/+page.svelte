@@ -1914,7 +1914,9 @@
                           rel="noopener"
                           title={file.status === 'stored'
                             ? `Open ${file.filename}`
-                            : `Open ${file.filename} from Gmail`}
+                            : file.status === 'remote'
+                              ? `Download ${file.filename} from Gmail and open it`
+                              : `Open ${file.filename} from Gmail`}
                         >
                           <Icon name="attachment" />
                           <span class="attachment-name">{file.filename}</span>
@@ -1923,9 +1925,11 @@
                               ? ''
                               : file.status === 'removed'
                                 ? ' · in Gmail only'
-                                : file.status === 'failed'
-                                  ? ' · download failed'
-                                  : ' · downloading'}</span
+                                : file.status === 'remote'
+                                  ? ' · not downloaded'
+                                  : file.status === 'failed'
+                                    ? ' · download failed'
+                                    : ' · downloading'}</span
                           >
                         </a>
                         <a

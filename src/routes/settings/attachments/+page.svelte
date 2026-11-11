@@ -12,6 +12,7 @@
   const statusLabels = {
     stored: 'Stored on this server',
     pending: 'Waiting for download',
+    remote: 'Not downloaded',
     removed: 'Removed from this server',
     failed: 'Download failed',
     all: 'All attachments',
@@ -70,7 +71,8 @@
   <h2 id="attachments-heading">Attachments</h2>
   <p class="help">
     The server downloads the attachments of your messages and keeps a copy. Remove copies to free
-    space. The messages stay, and you can still open their attachments from Gmail.
+    space. The messages stay, and you can still open their attachments from Gmail. Attachments of
+    the historical import do not download until you open them in a thread or select Download.
   </p>
 
   <form method="GET" class="account-filter" data-sveltekit-keepfocus data-sveltekit-noscroll>
@@ -100,9 +102,14 @@
       <dd class="count">{fileCount(data.stats.stored.count)}</dd>
     </a>
     <a class="stat" href={hrefWith({ status: 'pending', page: null })}>
-      <dt>Waiting for download</dt>
+      <dt>Queued</dt>
       <dd>{formatBytes(data.stats.pending.bytes)}</dd>
       <dd class="count">{fileCount(data.stats.pending.count)}</dd>
+    </a>
+    <a class="stat" href={hrefWith({ status: 'remote', page: null })}>
+      <dt>Not downloaded</dt>
+      <dd>{formatBytes(data.stats.remote.bytes)}</dd>
+      <dd class="count">{fileCount(data.stats.remote.count)}</dd>
     </a>
     <a class="stat" href={hrefWith({ status: 'removed', page: null })}>
       <dt>Removed</dt>
@@ -263,7 +270,7 @@
       <span class="selection"
         >{selected.size} selected{selected.size > 0 ? `, ${formatBytes(selectedBytes)}` : ''}</span
       >
-      {#if data.filter.status !== 'removed'}
+      {#if data.filter.status !== 'removed' && data.filter.status !== 'remote'}
         <button type="submit" class="remove" disabled={selected.size === 0}>Remove</button>
       {/if}
       {#if data.filter.status !== 'stored'}
@@ -271,7 +278,8 @@
           type="submit"
           formaction="?/restore"
           class="secondary"
-          disabled={selected.size === 0}>Download again</button
+          disabled={selected.size === 0}
+          >{data.filter.status === 'remote' ? 'Download' : 'Download again'}</button
         >
       {/if}
     </div>
@@ -334,7 +342,7 @@
   }
   .stats {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
     gap: 10px;
     margin: 20px 0 12px;
   }

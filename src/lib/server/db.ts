@@ -1787,7 +1787,9 @@ export function getIncomingEmail(
 export function upsertEmails(
   database: DatabaseSync,
   accountEmail: string,
-  emails: IncomingEmail[]
+  emails: IncomingEmail[],
+  /** false saves the attachment list, but the files download only when a person opens them. */
+  options: { downloadAttachments?: boolean } = {}
 ): IncomingEmail[] {
   upsertAccount(database, { email: accountEmail });
   const now = new Date().toISOString();
@@ -1859,7 +1861,9 @@ export function upsertEmails(
         $now: now,
       }) as { id: number };
       if (email.attachments) {
-        const saved = saveAttachmentMetadata(database, inserted.id, email.attachments);
+        const saved = saveAttachmentMetadata(database, inserted.id, email.attachments, {
+          autoDownload: options.downloadAttachments ?? true,
+        });
         inlineAttachments.push(...saved.inline);
         removedAttachmentFiles.push(...saved.removedFiles);
       }

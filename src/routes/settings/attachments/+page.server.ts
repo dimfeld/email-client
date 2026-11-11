@@ -16,7 +16,7 @@ import { formatBytes } from '$lib/attachments';
 import type { Actions, PageServerLoad } from './$types';
 
 const PAGE_SIZE = 100;
-const statuses = ['stored', 'pending', 'removed', 'failed', 'all'] as const;
+const statuses = ['stored', 'pending', 'remote', 'removed', 'failed', 'all'] as const;
 
 function readFilter(url: URL) {
   const status = url.searchParams.get('status');
@@ -122,7 +122,7 @@ export const actions: Actions = {
     publishStateChange('attachments');
     attachmentWorker().wake();
     return {
-      message: `${count} ${count === 1 ? 'attachment' : 'attachments'} will download again.`,
+      message: `${count} ${count === 1 ? 'attachment' : 'attachments'} will download.`,
     };
   },
   removeOlder: async ({ request }) => {

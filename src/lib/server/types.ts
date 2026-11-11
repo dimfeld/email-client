@@ -117,8 +117,11 @@ export type EmailAttachment = {
   size: number;
   contentId: string | null;
   inline: boolean;
-  /** stored: the file is on the server. removed: a person deleted the local copy. */
-  status: 'pending' | 'stored' | 'removed' | 'failed';
+  /**
+   * stored: the file is on the server. pending: the worker will download it.
+   * remote: only in Gmail; it downloads when a person opens it. removed: a person deleted the local copy.
+   */
+  status: 'pending' | 'stored' | 'remote' | 'removed' | 'failed';
   error: string | null;
 };
 

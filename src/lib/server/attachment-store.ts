@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS email_attachments (
   download_attempts INTEGER NOT NULL DEFAULT 0,
   download_error TEXT,
   next_attempt_at INTEGER NOT NULL DEFAULT 0,
+  auto_download INTEGER NOT NULL DEFAULT 1 CHECK (auto_download IN (0, 1)),
   created_at TEXT NOT NULL,
   UNIQUE(email_id, part_id)
 );
@@ -38,6 +39,14 @@ export const MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS = 5;
 
 export function migrateAttachmentSchema(database: DatabaseSync): void {
   database.exec(attachmentSchema);
+  const attachmentColumns = database.prepare('PRAGMA table_info(email_attachments)').all() as {
+    name: string;
+  }[];
+  // 0 when the worker does not download the file. A person can still open it from the thread.
+  if (!attachmentColumns.some((column) => column.name === 'auto_download'))
+    database.exec(
+      'ALTER TABLE email_attachments ADD COLUMN auto_download INTEGER NOT NULL DEFAULT 1 CHECK (auto_download IN (0, 1))'
+    );
   const emailColumns = database.prepare('PRAGMA table_info(emails)').all() as { name: string }[];
   // 1 when the stored attachment rows come from the full MIME structure of the message.
   if (!emailColumns.some((column) => column.name === 'attachments_indexed'))
@@ -105,8 +114,10 @@ type PendingInlineData = { id: number; data: string };
 export function saveAttachmentMetadata(
   database: DatabaseSync,
   emailId: number,
-  attachments: IncomingAttachment[]
+  attachments: IncomingAttachment[],
+  options: { autoDownload?: boolean } = {}
 ): { inline: PendingInlineData[]; removedFiles: string[] } {
+  const autoDownload = options.autoDownload ?? true;
   const now = new Date().toISOString();
   const existing = database
     .prepare(
@@ -121,15 +132,18 @@ export function saveAttachmentMetadata(
   const byPart = new Map(existing.map((row) => [row.part_id, row]));
   const insert = database.prepare(`
     INSERT INTO email_attachments (
-      email_id, part_id, filename, mime_type, size, content_id, inline, gmail_attachment_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      email_id, part_id, filename, mime_type, size, content_id, inline, gmail_attachment_id,
+      auto_download, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(email_id, part_id) DO UPDATE SET
       filename = excluded.filename,
       mime_type = excluded.mime_type,
       size = excluded.size,
       content_id = excluded.content_id,
       inline = excluded.inline,
-      gmail_attachment_id = excluded.gmail_attachment_id
+      gmail_attachment_id = excluded.gmail_attachment_id,
+      -- A later source that downloads attachments does not lose to the historical import.
+      auto_download = max(email_attachments.auto_download, excluded.auto_download)
     RETURNING id
   `);
   const inline: PendingInlineData[] = [];
@@ -146,6 +160,7 @@ export function saveAttachmentMetadata(
       attachment.contentId ?? null,
       attachment.inline ? 1 : 0,
       attachment.gmailAttachmentId ?? null,
+      autoDownload ? 1 : 0,
       now
     ) as { id: number };
     const prior = byPart.get(attachment.partId);
@@ -183,6 +198,7 @@ export function writeInlineAttachments(database: DatabaseSync, pending: PendingI
 export function attachmentStatus(row: Record<string, unknown>): EmailAttachment['status'] {
   if (row.storage_path !== null) return 'stored';
   if (row.removed_at !== null) return 'removed';
+  if (!row.auto_download) return 'remote';
   if (Number(row.download_attempts) >= MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS) return 'failed';
   return 'pending';
 }
@@ -278,10 +294,12 @@ function statusCondition(status: AttachmentFilter['status']): string {
       return 'a.storage_path IS NOT NULL';
     case 'removed':
       return 'a.storage_path IS NULL AND a.removed_at IS NOT NULL';
+    case 'remote':
+      return 'a.storage_path IS NULL AND a.removed_at IS NULL AND a.auto_download = 0';
     case 'failed':
-      return `a.storage_path IS NULL AND a.removed_at IS NULL AND a.download_attempts >= ${MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS}`;
+      return `a.storage_path IS NULL AND a.removed_at IS NULL AND a.auto_download = 1 AND a.download_attempts >= ${MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS}`;
     case 'pending':
-      return `a.storage_path IS NULL AND a.removed_at IS NULL AND a.download_attempts < ${MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS}`;
+      return `a.storage_path IS NULL AND a.removed_at IS NULL AND a.auto_download = 1 AND a.download_attempts < ${MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS}`;
     default:
       return '1';
   }
@@ -332,6 +350,7 @@ export function listManagedAttachments(
 export type AttachmentStorageStats = {
   stored: { count: number; bytes: number };
   pending: { count: number; bytes: number };
+  remote: { count: number; bytes: number };
   removed: { count: number; bytes: number };
   failed: { count: number; bytes: number };
 };
@@ -341,7 +360,7 @@ export function getAttachmentStorageStats(
   account?: string
 ): AttachmentStorageStats {
   const stats = {} as AttachmentStorageStats;
-  for (const status of ['stored', 'pending', 'removed', 'failed'] as const) {
+  for (const status of ['stored', 'pending', 'remote', 'removed', 'failed'] as const) {
     const row = database
       .prepare(
         `SELECT count(*) AS count, coalesce(sum(coalesce(a.stored_size, a.size)), 0) AS bytes
@@ -395,14 +414,14 @@ export function removeStoredAttachments(
   return { count: rows.length, bytes };
 }
 
-/** Lets the worker download removed or failed attachments again. */
+/** Lets the worker download removed, failed, and not downloaded attachments. */
 export function restoreAttachments(database: DatabaseSync, ids: number[]): number {
   if (ids.length === 0) return 0;
   return Number(
     database
       .prepare(
-        `UPDATE email_attachments SET removed_at = NULL, download_attempts = 0, download_error = NULL,
-         next_attempt_at = 0 WHERE id IN (SELECT value FROM json_each(?)) AND storage_path IS NULL`
+        `UPDATE email_attachments SET removed_at = NULL, auto_download = 1, download_attempts = 0,
+         download_error = NULL, next_attempt_at = 0 WHERE id IN (SELECT value FROM json_each(?)) AND storage_path IS NULL`
       )
       .run(JSON.stringify(ids)).changes
   );

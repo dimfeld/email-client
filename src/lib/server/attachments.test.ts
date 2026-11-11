@@ -381,6 +381,137 @@ describe('attachment storage', () => {
     expect(scanned.attachments_scanned_at).not.toBeNull();
   });
 
+  it('does not download historical import attachments until a person opens one', async () => {
+    upsertEmails(
+      database,
+      account,
+      [
+        email('m1', [
+          {
+            partId: '1',
+            filename: 'a.pdf',
+            mimeType: 'application/pdf',
+            size: 3,
+            gmailAttachmentId: 'x',
+            inline: false,
+          },
+          {
+            partId: '2',
+            filename: 'b.txt',
+            mimeType: 'text/plain',
+            size: 5,
+            data: encode('hello'),
+            inline: false,
+          },
+        ]),
+      ],
+      { downloadAttachments: false }
+    );
+    expect(
+      getThreadEmails(database, emailId('m1'))[0].attachments?.map((item) => item.status)
+      // A small part comes with the message, so saving it needs no download.
+    ).toEqual(['remote', 'stored']);
+    expect(getAttachmentStorageStats(database).remote).toEqual({ count: 1, bytes: 3 });
+
+    let calls = 0;
+    const request = (async () => {
+      calls += 1;
+      return { data: encode('pdf') };
+    }) as never;
+    await downloadPendingAttachments(database, { request });
+    expect(calls).toBe(0);
+
+    // Opening it from the thread downloads and keeps it.
+    const id = attachmentId('m1');
+    const content = await readAttachmentContent(
+      database,
+      getAttachmentRecord(database, id)!,
+      request
+    );
+    expect(content.toString()).toBe('pdf');
+    expect(getAttachmentRecord(database, id)!.status).toBe('stored');
+
+    // Download in settings lets the worker get it.
+    upsertEmails(
+      database,
+      account,
+      [
+        email('m3', [
+          {
+            partId: '1',
+            filename: 'd.bin',
+            mimeType: 'application/octet-stream',
+            size: 1,
+            gmailAttachmentId: 'z',
+            inline: false,
+          },
+        ]),
+      ],
+      { downloadAttachments: false }
+    );
+    expect(restoreAttachments(database, [attachmentId('m3')])).toBe(1);
+    expect(getAttachmentRecord(database, attachmentId('m3'))!.status).toBe('pending');
+
+    // A normal sync of the same message turns automatic download on again.
+    upsertEmails(
+      database,
+      account,
+      [
+        email('m2', [
+          {
+            partId: '1',
+            filename: 'c.bin',
+            mimeType: 'application/octet-stream',
+            size: 1,
+            gmailAttachmentId: 'y',
+            inline: false,
+          },
+        ]),
+      ],
+      { downloadAttachments: false }
+    );
+    upsertEmails(database, account, [
+      email('m2', [
+        {
+          partId: '1',
+          filename: 'c.bin',
+          mimeType: 'application/octet-stream',
+          size: 1,
+          gmailAttachmentId: 'y',
+          inline: false,
+        },
+      ]),
+    ]);
+    expect(getAttachmentRecord(database, attachmentId('m2'))!.status).toBe('pending');
+  });
+
+  it('does not download the attachments of imported messages that it indexes later', async () => {
+    upsertEmails(database, account, [email('m1', undefined), email('m2', undefined)]);
+    database.exec(`INSERT INTO historical_backfills (id, account_email, query, status, delay_ms, next_run_at, created_at, updated_at)
+      VALUES ('job', '${account}', '', 'complete', 0, 0, '', '')`);
+    database.exec(`INSERT INTO historical_backfill_messages VALUES ('job', 'm1')`);
+    const listIds = (async () => ['m1', 'm2']) as never;
+    const request = (async () => ({
+      payload: {
+        parts: [
+          {
+            partId: '1',
+            filename: 'a.pdf',
+            mimeType: 'application/pdf',
+            body: { attachmentId: 'x', size: 9 },
+          },
+        ],
+      },
+    })) as never;
+    await scanAccountAttachments(
+      database,
+      { email: account, refreshToken: 'token' },
+      { request, listIds }
+    );
+    expect(getAttachmentRecord(database, attachmentId('m1'))!.status).toBe('remote');
+    expect(getAttachmentRecord(database, attachmentId('m2'))!.status).toBe('pending');
+  });
+
   it('deletes files that no attachment refers to', () => {
     mkdirSync(join(directory, '0a'), { recursive: true });
     writeFileSync(join(directory, '0a', '10'), 'orphan');

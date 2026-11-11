@@ -230,7 +230,8 @@ async function runStep({
         if (email.id !== id) throw new Error('Gmail returned a different message ID.');
         const pending = email.labels?.includes('DRAFT')
           ? []
-          : upsertEmails(database, account.email, [email]);
+          : // Old mail can have many large files. They download when a person opens them.
+            upsertEmails(database, account.email, [email], { downloadAttachments: false });
         if (job.classify && pending.length) {
           try {
             saveClassification(

@@ -146,12 +146,19 @@ export async function scanAccountAttachments(
   const query =
     since === null ? 'has:attachment' : `has:attachment after:${Math.floor(since / 1000)}`;
   const ids = await (options.listIds ?? listGmailMessageIds)(account, query);
+  // Messages from the historical import do not download their attachments automatically.
   const lookup = database.prepare(
-    'SELECT id FROM emails WHERE account_email = ? AND gmail_id = ? AND attachments_indexed = 0'
+    `SELECT e.id, EXISTS (
+       SELECT 1 FROM historical_backfill_messages m JOIN historical_backfills b ON b.id = m.job_id
+       WHERE b.account_email = e.account_email AND m.gmail_id = e.gmail_id
+     ) AS historical
+     FROM emails e WHERE e.account_email = ? AND e.gmail_id = ? AND e.attachments_indexed = 0`
   );
   let indexed = 0;
   for (const gmailId of ids) {
-    const row = lookup.get(account.email, gmailId) as { id: number } | undefined;
+    const row = lookup.get(account.email, gmailId) as
+      | { id: number; historical: number }
+      | undefined;
     if (!row) continue;
     let payload: GmailPart;
     try {
@@ -163,7 +170,9 @@ export async function scanAccountAttachments(
     database.exec('BEGIN IMMEDIATE');
     let saved: ReturnType<typeof saveAttachmentMetadata>;
     try {
-      saved = saveAttachmentMetadata(database, row.id, gmailAttachmentParts(payload));
+      saved = saveAttachmentMetadata(database, row.id, gmailAttachmentParts(payload), {
+        autoDownload: !row.historical,
+      });
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
@@ -228,8 +237,8 @@ export async function downloadPendingAttachments(
       `SELECT a.id, a.download_attempts, e.account_email FROM email_attachments a
        JOIN emails e ON e.id = a.email_id
        JOIN accounts ac ON ac.email = e.account_email
-       WHERE a.storage_path IS NULL AND a.removed_at IS NULL AND a.download_attempts < ?
-       AND a.next_attempt_at <= ? AND e.deleted_at IS NULL AND ac.google_refresh_token IS NOT NULL
+       WHERE a.storage_path IS NULL AND a.removed_at IS NULL AND a.auto_download = 1
+       AND a.download_attempts < ? AND a.next_attempt_at <= ? AND e.deleted_at IS NULL AND ac.google_refresh_token IS NOT NULL
        ORDER BY e.sort_time DESC, a.id LIMIT ?`
     )
     .all(MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS, now, BATCH_SIZE) as {
@@ -349,7 +358,8 @@ export function startAttachmentWorker(
         const next = database
           .prepare(
             `SELECT min(next_attempt_at) AS next FROM email_attachments
-             WHERE storage_path IS NULL AND removed_at IS NULL AND download_attempts < ?`
+             WHERE storage_path IS NULL AND removed_at IS NULL AND auto_download = 1
+             AND download_attempts < ?`
           )
           .get(MAX_ATTACHMENT_DOWNLOAD_ATTEMPTS) as { next: number | null };
         const blockedUntil = Math.min(...blockedAccounts.values(), Infinity);
