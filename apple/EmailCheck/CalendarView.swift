@@ -8,6 +8,10 @@ final class CalendarNavigation {
     var showingInvitations = false
     var revision = 0
 
+    var dateSelection: Binding<Date> {
+        Binding(get: { self.date }, set: { self.go(to: $0) })
+    }
+
     func go(to date: Date, span: CalendarSpan? = nil) {
         selected = nil
         showingInvitations = false
@@ -51,7 +55,7 @@ struct CalendarNavigator: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    DatePicker("Go to date", selection: $calendar.date, displayedComponents: .date)
+                    DatePicker("Go to date", selection: calendar.dateSelection, displayedComponents: .date)
                         .datePickerStyle(.graphical)
                         .labelsHidden()
                         .frame(maxWidth: .infinity)
@@ -146,7 +150,7 @@ private struct CalendarPage: Equatable {
 
 struct CalendarBoard: View {
     let library: Library
-    @Bindable var calendar: CalendarNavigation
+    let calendar: CalendarNavigation
     let compact: Bool
     @Environment(Mailbox.self) private var box
     @Environment(MailNavigation.self) private var nav
@@ -291,7 +295,7 @@ struct CalendarBoard: View {
                             .iconOnly)
                     }
                 }
-                DatePicker("Go to date", selection: $calendar.date, displayedComponents: .date)
+                DatePicker("Go to date", selection: calendar.dateSelection, displayedComponents: .date)
                     .datePickerStyle(.compact).labelsHidden()
             }
             .buttonStyle(.borderless)

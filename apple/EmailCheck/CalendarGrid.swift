@@ -49,6 +49,7 @@ struct CalendarGrid: View {
 
     private func monthCell(_ day: ScheduleDay, narrow: Bool, height: CGFloat, showTime: Bool) -> some View {
         let today = LocalDay.calendar.isDateInToday(day.date)
+        let selected = LocalDay.calendar.isDate(day.date, inSameDayAs: date)
         let current = LocalDay.calendar.isDate(day.date, equalTo: date, toGranularity: .month)
         let events = day.events
         let limit = max(1, Int((height - 32) / 22))
@@ -62,6 +63,9 @@ struct CalendarGrid: View {
                     .frame(minWidth: 24, minHeight: 24)
                     .foregroundStyle(today ? Color.white : current ? Color.primary : Color.secondary)
                     .background(today ? Color.accentColor : .clear, in: Circle())
+                    .overlay {
+                        if selected && !today { Circle().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+                    }
                     .frame(maxWidth: .infinity, alignment: narrow ? .center : .leading)
                     .contentShape(Rectangle())
             }
@@ -134,9 +138,17 @@ struct CalendarGrid: View {
     private let timeWidth: CGFloat = 60
     private let hourHeight: CGFloat = 68
 
+    private struct TimeAnchor: Equatable {
+        let dates: [Date]
+        let firstEvent: Int?
+    }
+
     private func timeGrid(width: CGFloat, height: CGFloat) -> some View {
         let dayWidth = (width - timeWidth) / CGFloat(max(1, days.count))
         let allDayRows = days.map(\.allDay.count).max() ?? 0
+        // Outside the offline range the grid appears before its events arrive.
+        let anchor = TimeAnchor(
+            dates: days.map(\.date), firstEvent: days.compactMap { $0.timed.first?.start }.min())
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Color.clear.frame(width: timeWidth, height: 36)
@@ -186,10 +198,8 @@ struct CalendarGrid: View {
                         }
                     }
                 }
-                .task(id: days.map(\.date)) {
-                    let first =
-                        days.compactMap { $0.timed.first?.start }.min()
-                        ?? CalendarSchedule.minutes(.now)
+                .task(id: anchor) {
+                    let first = anchor.firstEvent ?? CalendarSchedule.minutes(.now)
                     reader.scrollTo(max(0, first / 60 - 1), anchor: .top)
                 }
             }

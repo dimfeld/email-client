@@ -200,6 +200,10 @@ replaceContacts(db, account, [
     organization: 'Field Press',
   },
 ]);
+// A morning event outside the normal cache tests navigation to a remote range.
+const nextIssue = new Date();
+nextIssue.setDate(nextIssue.getDate() + 90);
+nextIssue.setHours(8, 30, 0, 0);
 replaceCalendars(
   db,
   account,
@@ -227,6 +231,21 @@ replaceCalendars(
       organizer: 'maya@example.net',
       attendees: [account],
       responseStatus: 'needsAction',
+    },
+    {
+      calendarId: 'primary',
+      eventId: 'next-issue',
+      summary: 'Plan the next issue',
+      description: null,
+      location: 'Studio',
+      startAt: nextIssue.toISOString(),
+      endAt: new Date(nextIssue.getTime() + 60 * 60 * 1000).toISOString(),
+      allDay: false,
+      status: 'confirmed',
+      htmlLink: null,
+      organizer: account,
+      attendees: [],
+      responseStatus: null,
     },
   ]
 );
