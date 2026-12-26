@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  changeEmailLabels,
   createDatabase,
   getEmailRowId,
   markDeleted,
@@ -193,6 +197,54 @@ it('invalidates exactly the affected thread when a body, member, classification,
   expect(other.version).toBe(before);
   markDeleted(db, account, [original.id]);
   expect(mailManifest(db, 5, [id]).threads).toEqual([{ id: other.id, version: other.version }]);
+});
+
+it('preserves the server identity and detects updates from another database connection', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'email-check-native-sync-'));
+  const path = join(dir, 'test.sqlite');
+  const server = createDatabase(path);
+  try {
+    upsertEmails(server, account, [original]);
+    installNativeSync(server);
+    const before = mailManifest(server, 10, []);
+    const sync = createDatabase(path);
+    try {
+      // A separate sync process opens the same file without using the native API.
+      expect(mailManifest(server, 10, []).threads).toEqual(before.threads);
+      changeEmailLabels(sync, account, [original.id], { removeLabelIds: ['UNREAD'] });
+      createNote(sync, { title: 'Imported from another connection' });
+    } finally {
+      sync.close();
+    }
+    const updated = mailManifest(server, 10, []);
+    expect(updated.libraryVersion).not.toBe(before.libraryVersion);
+    expect(updated.threads[0].version).not.toBe(before.threads[0].version);
+    expect(readThreads(server, [id])[0].messages[0].labels).toEqual(['INBOX']);
+    const reopened = createDatabase(path);
+    try {
+      installNativeSync(reopened);
+      const after = mailManifest(reopened, 10, []);
+      expect(after.serverId).toBe(before.serverId);
+      expect(after.threads).toEqual(updated.threads);
+      expect(after.libraryVersion).toBe(updated.libraryVersion);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('updates cached reply-all recipients when the user connects another address', () => {
+  const before = readThreads(db, [id])[0];
+  expect(before.messages[0].replyCc).toBe('b@example.com');
+  upsertAccount(db, { email: 'b@example.com' });
+  const after = readThreads(db, [id])[0];
+  expect(after.messages[0].replyCc).toBe('');
+  expect(after.version).not.toBe(before.version);
+  const manifest = mailManifest(db, 10, []);
+  expect(manifest.threads.find((item) => item.id.account === account)?.version).toBe(after.version);
 });
 
 it('supports pages, archived search, folder queries and search errors', async () => {

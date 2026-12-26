@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import sanitizeHtml from 'sanitize-html';
 import { addDays } from '$lib/calendar';
@@ -35,7 +36,13 @@ export function snapshot<T>(db: DatabaseSync, read: () => T): T {
   }
 }
 
-function threadLookup(db: DatabaseSync) {
+function threadLookup(db: DatabaseSync, accounts: { email: string }[]) {
+  // Reply All excludes the user's own addresses. Update cached recipients when
+  // the set of addresses changes, even if the original messages did not change.
+  const addressVersion = createHash('sha256')
+    .update(JSON.stringify(accounts.map(({ email }) => email.toLowerCase()).sort()))
+    .digest('base64url')
+    .slice(0, 16);
   const statement =
     db.prepare(`SELECT t.latest_email_id, t.native_revision, s.wake_at, s.email_ids_json
     FROM threads t LEFT JOIN snoozes s ON s.account_email = t.account_email
@@ -50,7 +57,7 @@ function threadLookup(db: DatabaseSync) {
       wakeAt,
       latest: Number(row.latest_email_id),
       snoozed: row.email_ids_json,
-      version: String(row.native_revision) + '/' + (wakeAt ?? ''),
+      version: addressVersion + '/' + row.native_revision + '/' + (wakeAt ?? ''),
     };
   };
 }
@@ -71,7 +78,7 @@ export function mailManifest(db: DatabaseSync, limit: number, extra: ThreadID[])
     ORDER BY latest_sort_time DESC, latest_email_id DESC LIMIT ?`);
   const snoozed = db.prepare(`SELECT thread_key FROM snoozes WHERE account_email = ?
     ORDER BY wake_at LIMIT ?`);
-  const lookup = threadLookup(db);
+  const lookup = threadLookup(db, accounts);
   const threads: { id: ThreadID; version: string }[] = [];
   const seen = new Set<string>();
   function add(id: ThreadID) {
@@ -101,7 +108,7 @@ export function mailManifest(db: DatabaseSync, limit: number, extra: ThreadID[])
 
 export function mailPage(db: DatabaseSync, input: MailListQuery) {
   const page = listMail(db, input);
-  const lookup = threadLookup(db);
+  const lookup = threadLookup(db, listAccounts(db));
   return {
     threads: page.emails.map((mail) => {
       const id = { account: mail.accountEmail, key: mail.threadKey! };
@@ -173,7 +180,7 @@ function nativeMessage(email: StoredEmail, accounts: { email: string }[]) {
 
 export function readThreads(db: DatabaseSync, ids: ThreadID[]) {
   const accounts = listAccounts(db);
-  const lookup = threadLookup(db);
+  const lookup = threadLookup(db, accounts);
   return ids.flatMap((id) => {
     const row = lookup(id);
     if (!row) return [];
