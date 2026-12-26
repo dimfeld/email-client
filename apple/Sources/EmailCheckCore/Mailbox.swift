@@ -260,6 +260,21 @@ final class Mailbox {
         return content
     }
 
+    // Save one file at a time. A cancelled or interrupted download can resume
+    // from the files already stored, including files from collapsed messages.
+    func saveAttachments(in thread: MailThread) async throws {
+        var unavailable: MailError?
+        for item in state.missingFiles(in: thread) {
+            try checkActive()
+            do {
+                _ = try await attachment(item.file, message: item.message, in: thread.id)
+            } catch let error as MailError where error.needsAttention || error == .unavailableFile {
+                unavailable = error
+            }
+        }
+        if let unavailable { throw unavailable }
+    }
+
     func configure(limit: Int, workOffline: Bool) async throws {
         try await cache.setOptions(limit: limit, workOffline: workOffline)
         await reload()

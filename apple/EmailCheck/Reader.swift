@@ -27,6 +27,9 @@ struct Reader: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(row.id.account).font(.callout).foregroundStyle(.secondary)
                         }
+                        if box.state.info.pinned.contains(row.id) {
+                            OfflineFiles(thread: thread)
+                        }
                         if let wake = row.wakeDate {
                             VStack(alignment: .leading, spacing: 8) {
                                 Label(
@@ -108,6 +111,68 @@ struct Reader: View {
                 if !Task.isCancelled { issue = error.localizedDescription }
             }
         }
+    }
+}
+
+private struct OfflineFiles: View {
+    let thread: MailThread
+    @Environment(Mailbox.self) private var box
+    @State private var downloading = false
+    @State private var issue: String?
+
+    var body: some View {
+        let missing = box.state.missingFiles(in: thread)
+        let total = thread.messages.reduce(0) { $0 + $1.attachments.count }
+        VStack(alignment: .leading, spacing: 6) {
+            if missing.isEmpty {
+                Label(
+                    total == 0 ? "Pinned for offline use" : "Pinned · All files saved offline",
+                    systemImage: "pin.fill"
+                )
+                .foregroundStyle(.secondary)
+            } else {
+                Label(
+                    total == 1
+                        ? "Pinned · File not saved"
+                        : "Pinned · \(total - missing.count) of \(total) files saved",
+                    systemImage: "pin.fill"
+                )
+                .foregroundStyle(.secondary)
+                if downloading {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Button {
+                            downloading = false
+                        } label: {
+                            Text("Cancel Download").mailTapTarget()
+                        }
+                    }
+                } else if box.state.info.workOffline {
+                    Text("Turn off Work Offline to download files.").foregroundStyle(.secondary)
+                } else {
+                    let bytes = missing.reduce(Int64(0)) { $0 + Int64($1.file.size) }
+                    let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                    Button {
+                        downloading = true
+                    } label: {
+                        Label("Save All Files · \(size)", systemImage: "arrow.down.circle").mailTapTarget()
+                    }
+                    .accessibilityIdentifier("saveFiles")
+                }
+            }
+        }
+        .font(.callout)
+        .buttonStyle(.borderless)
+        .task(id: downloading) {
+            guard downloading else { return }
+            do {
+                try await box.saveAttachments(in: thread)
+            } catch {
+                if !Task.isCancelled { issue = error.localizedDescription }
+            }
+            if !Task.isCancelled { downloading = false }
+        }
+        .issueAlert($issue)
     }
 }
 

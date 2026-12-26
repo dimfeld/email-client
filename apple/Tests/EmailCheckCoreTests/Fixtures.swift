@@ -49,6 +49,7 @@ actor FixtureService: MailService {
     var changes: [MailChange] = []
     var submissions: [UUID] = []
     var fileCalls = 0
+    var failFile: Int?
     var pages = 0
     var libraryCalls = 0
 
@@ -56,6 +57,7 @@ actor FixtureService: MailService {
     func setThreads(_ threads: [MailThread]) { items = threads }
     func goOffline(_ value: Bool) { offline = value }
     func fail(page: Int?) { failPage = page }
+    func interruptDownload(at id: Int?) { failFile = id }
     func rejectChange(to id: ThreadID?) { reject = id }
     func loseResponse() { dropConfirmation = true }
     private func check() throws { if offline { throw URLError(.notConnectedToInternet) } }
@@ -126,6 +128,7 @@ actor FixtureService: MailService {
     func attachment(_ file: FileRequest) throws -> Data {
         try check()
         fileCalls += 1
+        if file.id == failFile { throw URLError(.networkConnectionLost) }
         return Data("hello".utf8)
     }
 }

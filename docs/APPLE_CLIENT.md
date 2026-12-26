@@ -19,7 +19,7 @@ bun --no-env-file scripts/native-preview.ts
 
 The script prints a loopback address with a free port. Enter that address and the token `preview` in the Mac app or simulator. The script uses sample mail in memory and a local substitute for Google. It cannot send real mail.
 
-1. Wait for **Synced**. Open an attachment and select **Pin for Offline Use** from the conversation menu.
+1. Wait for **Synced**. Open the field guide conversation. Select **Pin for Offline Use** from the conversation menu, then select **Save All Files**.
 2. Open **Settings** and enable **Work Offline**. Quit and reopen the app. Search for `woodcut` and open the saved file.
 3. Archive a message or queue a reply. Use **Undo Send** to cancel it, or turn off **Work Offline** to try sync.
 4. Select **Settings → Disconnect** in the sample app. Stop the script with **Control-C**.
@@ -43,7 +43,7 @@ To rotate the token, change it on the server and restart the server. In each app
 
 - Each sync saves up to 100 conversations **per account and per mailbox** by default. The mailboxes are Inbox, Starred, Snoozed, Sent and All Mail. The app keeps one copy of a conversation that appears in several lists. Select a limit from 50 to 1,000 in **Settings**.
 - Use **Load Older Mail** to get more conversations. Use **Pin for Offline Use** to keep a conversation outside the normal limits. The app reserves up to 500 extra places for pins, older pages and recent changes. Pins take priority. A pin is local to this device. A star syncs to Gmail.
-- Open an attachment while connected to save its contents. Look for **Saved offline**. Pin the conversation if you need the file after the conversation gets older. If a sync removes the conversation or the file from the server, the app also removes its saved copy.
+- Open an attachment while connected to save its contents. Look for **Saved offline**. You can also pin a conversation and select **Save All Files**. The app shows the download size first. It saves files from all messages in the conversation. If a download stops, select **Save All Files** again to get the remaining files. If a sync removes the conversation or the file from the server, the app also removes its saved copy.
 - Search runs on the device first. Try `"field guide"`, `from:example.org`, `to:alex@example.org`, `in:starred` or `after:2026-01-01 before:2026-02-01`. Dates use UTC. **Search All Mail on Server** searches the server's local mail when more mail is available.
 - The reader shows text and links. It does not load remote images. Earlier messages and quoted text can be expanded. The organizer provides read-only copies of contacts, notes, to-dos and calendar events. The calendar window starts 14 days before the server's UTC date and includes the next 60 days.
 - The app refreshes while active, when you return to it and when a connection returns. **Work Offline** stops new sync requests and stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**. Allow the app to finish syncing before you close it.

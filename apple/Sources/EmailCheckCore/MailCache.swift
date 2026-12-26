@@ -45,6 +45,15 @@ struct CachedMail: Sendable {
     var files = Set<FileRequest>()
     var fileBytes: Int64 = 0
 
+    func missingFiles(in thread: MailThread) -> [(message: String, file: Attachment)] {
+        thread.messages.flatMap { message in
+            message.attachments.compactMap { file in
+                let request = FileRequest(account: thread.id.account, message: message.id, id: file.id)
+                return files.contains(request) ? nil : (message.id, file)
+            }
+        }
+    }
+
     func list(account: String?, folder: MailFolder) -> [ThreadSummary] {
         rows.values.filter {
             (account == nil || $0.id.account == account) && folder.includes($0, pinned: info.pinned)

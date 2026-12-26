@@ -83,6 +83,36 @@ struct SyncTests {
         #expect(await service.changes.map(\.action) == [.archive, .star])
     }
 
+    @Test func pinnedFileDownloadsResumeAcrossMessagesAndRestarts() async throws {
+        let disk = TemporaryCache()
+        var thread = makeThread()
+        var reply = makeThread("reply").messages[0]
+        let next = Attachment(id: 42, filename: "next.txt", size: 5, mimeType: "text/plain")
+        reply.attachments = [next]
+        thread.messages.append(reply)
+        let service = FixtureService([thread])
+        let box = try await Mailbox(cache: disk.open(), service: service)
+        await box.refresh()
+        await box.setPinned(thread.id, pinned: true)
+        #expect(box.state.missingFiles(in: thread).count == 2)
+        #expect(await service.fileCalls == 0)
+        await service.interruptDownload(at: next.id)
+        await #expect(throws: URLError.self) { try await box.saveAttachments(in: thread) }
+        #expect(box.state.missingFiles(in: thread).map(\.file) == [next])
+        let reopened = try await Mailbox(cache: disk.open(), service: service)
+        #expect(reopened.state.missingFiles(in: thread).map(\.message) == [reply.id])
+        try await reopened.configure(limit: 100, workOffline: true)
+        await #expect(throws: MailError.offline) { try await reopened.saveAttachments(in: thread) }
+        await service.interruptDownload(at: nil)
+        try await reopened.configure(limit: 100, workOffline: false)
+        try await reopened.saveAttachments(in: thread)
+        #expect(reopened.state.missingFiles(in: thread).isEmpty)
+        #expect(reopened.state.fileBytes == 10)
+        #expect(await service.fileCalls == 3)
+        await service.goOffline(true)
+        #expect(try await reopened.attachment(next, message: reply.id, in: thread.id) == Data("hello".utf8))
+    }
+
     @Test func rejectedChangeBlocksOnlyItsThread() async throws {
         let disk = TemporaryCache()
         let first = makeThread()
