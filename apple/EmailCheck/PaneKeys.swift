@@ -41,7 +41,8 @@
             }
 
             private func handle(_ event: NSEvent) -> Bool {
-                guard let window, event.window === window, window.attachedSheet == nil,
+                guard nav?.searchFocused != true, let window, event.window === window,
+                    window.attachedSheet == nil,
                     event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
                     let key = event.specialKey, let focusedPane
                 else { return false }

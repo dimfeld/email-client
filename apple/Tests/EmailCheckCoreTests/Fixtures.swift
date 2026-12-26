@@ -80,6 +80,11 @@ actor FixtureService: MailService {
         return MailPage(threads: makeManifest(items).threads, hasMore: false)
     }
 
+    func searchDomains(account: String?) throws -> [String] {
+        try check()
+        return ["example.org", "news.example.org"]
+    }
+
     func library() throws -> Library {
         try check()
         libraryCalls += 1

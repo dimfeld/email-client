@@ -99,6 +99,7 @@ it('disables the API by default, authenticates before reading mail and binds ope
     'invitation',
     'attachment',
     'list',
+    'domains',
     'change',
     'submit',
     'delivery',
@@ -114,6 +115,23 @@ it('disables the API by default, authenticates before reading mail and binds ope
   expect((await api('manifest', { limit: 1001 })).status).toBe(400);
   expect((await api('threads', { ids: Array(26).fill(id) })).status).toBe(400);
   expect((await api('unknown')).status).toBe(404);
+  expect(calls).toHaveLength(0);
+});
+
+it('returns frequent mail domains for the selected account without deleted addresses', async () => {
+  upsertEmails(db, account, [
+    { ...original, id: 'outside', from: 'Alex <alex@work.org>', to: 'editor@work.org' },
+    { ...original, id: 'deleted', from: 'old@removed.org' },
+  ]);
+  upsertEmails(db, second, [{ ...original, id: 'other', from: 'other@personal.org' }]);
+  markDeleted(db, account, ['deleted']);
+  expect(await (await api('domains', { account: second })).json()).toEqual({
+    domains: ['example.com', 'personal.org'],
+  });
+  expect(await (await api('domains')).json()).toEqual({
+    domains: ['example.com', 'work.org', 'personal.org'],
+  });
+  expect((await api('domains', { account: '' })).status).toBe(400);
   expect(calls).toHaveLength(0);
 });
 

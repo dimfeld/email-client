@@ -6,7 +6,7 @@ import { AttachmentUnavailableError, readAttachmentContent } from '../attachment
 import { CalendarResponseError } from '../calendar-response';
 import { DraftError } from '../composer';
 import { getDatabase, getEmailActionTarget } from '../db';
-import { SearchQueryError } from '../email-search';
+import { listSearchDomains, SearchQueryError } from '../email-search';
 import { GoogleApiError, type googleApiRequest } from '../google-api';
 import { NoteConflictError } from '../notes';
 import { outboxWorker } from '../outbox';
@@ -41,8 +41,10 @@ const manifestInput = z.object({
   limit: z.number().int().min(1).max(1000).default(100),
   extra: z.array(threadId).max(500).default([]),
 });
-const pageInput = z.object({
+const accountInput = z.object({
   account: z.string().min(1).max(1024).optional(),
+});
+const pageInput = accountInput.extend({
   view: z.enum(['inbox', 'sent', 'starred', 'snoozed', 'all']),
   filter: z.string().max(1024).default('all'),
   search: z.string().max(1024).trim().default(''),
@@ -105,6 +107,11 @@ export async function handleNativeRequest(
       }
       case 'list':
         return json(snapshot(db, () => mailPage(db, pageInput.parse(data))));
+      case 'domains': {
+        // The client already has the contacts. It completes the query on the device.
+        const { account } = accountInput.parse(data);
+        return json({ domains: listSearchDomains(db, account) });
+      }
       case 'threads':
         return json(
           snapshot(db, () => ({ threads: readThreads(db, threadsInput.parse(data).ids) }))

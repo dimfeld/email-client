@@ -117,6 +117,7 @@ final class MailNavigation {
     var panel: Panel?
     var undoableChange: PendingChange?
     var search = ""
+    var searchFocused = false
 
     func compose(in box: Mailbox) {
         let available = box.state.info.accounts
@@ -215,7 +216,9 @@ struct MailWindow: View {
                         .focused($focusedPane, equals: .list)
                         #if os(iOS)
                             .onKeyPress(.rightArrow) {
-                                guard navigation.selected != nil else { return .ignored }
+                                guard !navigation.searchFocused, navigation.selected != nil else {
+                                    return .ignored
+                                }
                                 focusedPane = .detail
                                 return .handled
                             }
@@ -251,7 +254,8 @@ struct MailWindow: View {
             }
         #endif
         .onKeyPress(phases: .down) { press in
-            guard navigation.folder != nil, press.modifiers.isEmpty, navigation.panel == nil,
+            guard navigation.folder != nil, !navigation.searchFocused, press.modifiers.isEmpty,
+                navigation.panel == nil,
                 box.alert == nil
             else { return .ignored }
             if press.key == .delete || press.key == .deleteForward {

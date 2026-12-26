@@ -12,7 +12,6 @@ struct ConversationList: View {
     @State private var hasMore = true
     @State private var searching = false
     @State private var issue: String?
-    @FocusState private var searchFocused: Bool
 
     private var folder: MailFolder { nav.folder ?? .inbox }
     private var query: ListQuery { ListQuery(account: nav.account, folder: folder, search: nav.search) }
@@ -36,101 +35,88 @@ struct ConversationList: View {
         let rows = results.filter {
             filtering || filter.includes($0) || (filter == .unread && $0.id == nav.selected)
         }
-        List(selection: $nav.selected) {
-            if !filtering {
-                FilterBar(filter: $filter, folder: folder)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
-            } else {
-                if let library = box.state.library, organizerMatches != OrganizerMatches() {
-                    organizerSection(library)
+        MailSearch { showingSuggestions in
+            List(selection: $nav.selected) {
+                if !filtering {
+                    FilterBar(filter: $filter, folder: folder)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                } else {
+                    if let library = box.state.library, organizerMatches != OrganizerMatches() {
+                        organizerSection(library)
+                    }
+                    Section {
+                        if moreMail {
+                            Button(
+                                offset == 0 ? "Search All Mail on Server" : "Get More Results",
+                                systemImage: "magnifyingglass"
+                            ) { fetchMore() }
+                            .disabled(box.busy)
+                        }
+                        Text(offset == 0 ? "Saved mail" : "Server and saved results")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                Section {
-                    if moreMail {
-                        Button(
-                            offset == 0 ? "Search All Mail on Server" : "Get More Results",
-                            systemImage: "magnifyingglass"
-                        ) { fetchMore() }
+                if let issue { Text(issue).foregroundStyle(.secondary) }
+                if rows.isEmpty && !searching && !showingSuggestions && organizerMatches == OrganizerMatches()
+                {
+                    placeholder
+                }
+                ForEach(rows) { row in
+                    NavigationLink(value: row.id) {
+                        ConversationRow(row: row, showRecipient: folder == .sent && !filtering)
+                    }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 12))
+                    .accessibilityIdentifier("thread." + row.id.key)
+                    .contextMenu { ConversationActions(row: row) }
+                    .swipeActions(edge: .leading) {
+                        ChangeButton(action: row.unread ? .markRead : .markUnread, row: row).tint(
+                            .accentColor)
+                        ChangeButton(action: row.starred ? .unstar : .star, row: row).tint(.orange)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        ChangeButton(action: .delete, row: row).tint(.red)
+                        if row.inbox {
+                            ChangeButton(action: .archive, row: row).tint(.blue)
+                        }
+                        if row.wakeDate != nil || row.inbox {
+                            ChangeButton(action: row.wakeDate == nil ? .snooze : .unsnooze, row: row).tint(
+                                .indigo)
+                        }
+                    }
+                }
+                if !filtering && moreMail && box.state.info.lastSync != nil {
+                    Button("Load Older Mail", systemImage: "arrow.down.circle") { fetchMore() }
                         .disabled(box.busy)
-                    }
-                    Text(offset == 0 ? "Saved mail" : "Server and saved results")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .buttonStyle(.borderless)
                 }
             }
-            if let issue { Text(issue).foregroundStyle(.secondary) }
-            if rows.isEmpty && !searching {
-                placeholder
-            }
-            ForEach(rows) { row in
-                NavigationLink(value: row.id) {
-                    ConversationRow(row: row, showRecipient: folder == .sent && !filtering)
+            .listStyle(.plain)
+            #if os(macOS)
+                .onDeleteCommand {
+                    guard !nav.searchFocused, nav.panel == nil, box.alert == nil, let id = nav.selected,
+                        let row = box.state.rows[id]
+                    else { return }
+                    nav.perform(.delete, on: row, in: box)
                 }
-                .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 12))
-                .accessibilityIdentifier("thread." + row.id.key)
-                .contextMenu { ConversationActions(row: row) }
-                .swipeActions(edge: .leading) {
-                    ChangeButton(action: row.unread ? .markRead : .markUnread, row: row).tint(.accentColor)
-                    ChangeButton(action: row.starred ? .unstar : .star, row: row).tint(.orange)
+            #endif
+            .onChange(of: rows.map(\.id), initial: true) { _, ids in nav.order = ids }
+            .onChange(of: filter) {
+                if let id = nav.selected, let row = box.state.rows[id], !filter.includes(row) {
+                    nav.selected = nil
                 }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    ChangeButton(action: .delete, row: row).tint(.red)
-                    if row.inbox {
-                        ChangeButton(action: .archive, row: row).tint(.blue)
-                    }
-                    if row.wakeDate != nil || row.inbox {
-                        ChangeButton(action: row.wakeDate == nil ? .snooze : .unsnooze, row: row).tint(
-                            .indigo)
-                    }
-                }
-            }
-            if !filtering && moreMail && box.state.info.lastSync != nil {
-                Button("Load Older Mail", systemImage: "arrow.down.circle") { fetchMore() }
-                    .disabled(box.busy)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .buttonStyle(.borderless)
-            }
-        }
-        .listStyle(.plain)
-        #if os(macOS)
-            .onDeleteCommand {
-                guard nav.panel == nil, box.alert == nil, let id = nav.selected,
-                    let row = box.state.rows[id]
-                else { return }
-                nav.perform(.delete, on: row, in: box)
-            }
-        #endif
-        .onChange(of: rows.map(\.id), initial: true) { _, ids in nav.order = ids }
-        .onChange(of: filter) {
-            if let id = nav.selected, let row = box.state.rows[id], !filter.includes(row) {
-                nav.selected = nil
             }
         }
         .navigationTitle(folder.title(in: box.state.info))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(
-                text: $nav.search, placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search mail")
         #endif
         .refreshable { await box.refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) { SyncBar() }
         .toolbar {
-            #if os(macOS)
-                ToolbarItem(placement: .automatic) {
-                    HStack {
-                        Image(systemName: "magnifyingglass")
-                        TextField("Search mail", text: $nav.search)
-                            .focused($searchFocused)
-                    }
-                    .frame(minWidth: 160, idealWidth: 220)
-                }
-            #endif
             ToolbarItemGroup(placement: .primaryAction) {
-                #if os(macOS)
-                    Button("Search", systemImage: "magnifyingglass") { searchFocused = true }
-                        .keyboardShortcut("f", modifiers: .command)
-                #endif
                 #if os(iOS)
                     if box.state.info.accounts.count > 1 {
                         AccountMenu().labelStyle(.iconOnly)

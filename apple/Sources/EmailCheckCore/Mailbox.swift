@@ -115,8 +115,11 @@ final class Mailbox {
         }
         updatingLibrary = true
         defer {
-            if libraryWaiters.isEmpty { updatingLibrary = false }
-            else { libraryWaiters.removeFirst().resume() }
+            if libraryWaiters.isEmpty {
+                updatingLibrary = false
+            } else {
+                libraryWaiters.removeFirst().resume()
+            }
         }
         try checkActive()
         return try await operation()
@@ -146,6 +149,11 @@ final class Mailbox {
     func calendarEvents(start: String, end: String) async throws -> [CalendarEntry] {
         try checkActive()
         return try await service.events(start: start, end: end)
+    }
+
+    func searchDomains(account: String?) async throws -> [String] {
+        try checkActive()
+        return try await service.searchDomains(account: account)
     }
 
     func setVisibility(_ visible: Bool, calendars: [MailCalendar]) async {

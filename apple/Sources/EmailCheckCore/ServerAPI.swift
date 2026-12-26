@@ -83,6 +83,7 @@ protocol MailService: Sendable {
     func manifest(limit: Int, extra: [ThreadID]) async throws -> Manifest
     func threads(_ ids: [ThreadID]) async throws -> [MailThread]
     func list(_ query: ListQuery) async throws -> MailPage
+    func searchDomains(account: String?) async throws -> [String]
     func library() async throws -> Library
     func editOrganizer(_ request: OrganizerRequest) async throws -> OrganizerResult
     func events(start: String, end: String) async throws -> [CalendarEntry]
@@ -175,6 +176,13 @@ struct ServerAPI: MailService {
 
     func list(_ query: ListQuery) async throws -> MailPage {
         try await post("list", query)
+    }
+
+    func searchDomains(account: String?) async throws -> [String] {
+        struct Input: Encodable { let account: String? }
+        struct Page: Decodable { let domains: [String] }
+        let page: Page = try await post("domains", Input(account: account))
+        return page.domains
     }
 
     func library() async throws -> Library {

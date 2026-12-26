@@ -47,6 +47,7 @@ To rotate the token, change it on the server and restart the server. In each app
 - Use **Load Older Mail** to get more conversations. Use **Pin for Offline Use** to keep a conversation outside the normal limits. The app reserves up to 500 extra places for pins, older pages and recent changes. Pins take priority. A pin is local to this device. A star syncs to Gmail.
 - Open an attachment while connected to save its contents. Look for **Saved offline**. You can also pin a conversation and select **Save All Files**. The app shows the download size first. It saves files from all messages in the conversation. If a download stops, select **Save All Files** again to get the remaining files. If a sync removes the conversation or the file from the server, the app also removes its saved copy.
 - Search runs on the device first. Try `"field guide"`, `from:example.org`, `to:alex@example.org`, `in:starred` or `after:2026-01-01 before:2026-02-01`. Dates use UTC. **Search All Mail on Server** searches the server's local mail when more mail is available.
+- Type part of a name, email address or domain in **Search mail**. Select a suggestion to complete a `from:` filter. For recipients, type `to:` first. For example, `in:starred to:ma` keeps the starred filter. Use the arrow keys and Return to choose a suggestion. Escape closes the list. Offline suggestions use contacts and mail saved on this device.
 - The reader shows text and links. You can expand earlier messages and quoted text.
 - The app refreshes while active, when you return to it and when a connection returns. **Work Offline** stops new sync requests and stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**. Allow the app to finish syncing before you close it.
 
@@ -114,6 +115,7 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 | `manifest`                   | Return accounts, categories, thread versions and the organizer version. |
 | `threads`                    | Return up to 25 changed conversations in one request.                   |
 | `list`                       | Page through a mailbox or search server mail.                           |
+| `domains`                    | Return mail domains for search suggestions in the selected account.     |
 | `library`                    | Return the current organizer data.                                      |
 | `organizer`                  | Change notes, to-dos, their order or shared categories.                 |
 | `events`                     | Get calendar events for a date range of up to 42 days.                  |

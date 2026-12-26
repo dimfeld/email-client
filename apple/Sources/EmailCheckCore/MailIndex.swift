@@ -30,6 +30,29 @@ enum MailIndex {
         return " " + terms.joined(separator: " ") + " "
     }
 
+    static func domains(account: String?, in db: Database) throws -> [String] {
+        var counts: [String: Int] = [:]
+        // Each header contains an address followed by its domain suffixes.
+        // Count the full addresses only, so a subdomain does not add a parent.
+        let condition = account == nil ? "" : "WHERE account = ?"
+        let rows = try db.query(
+            "SELECT sender, recipients FROM messages \(condition)",
+            account.map { [.text($0)] } ?? []
+        ) { ($0.text(0), $0.text(1)) }
+        for (sender, recipients) in rows {
+            for header in [sender, recipients] {
+                for token in header.split(separator: " ") {
+                    if let domain = SearchSuggestionSource.domain(of: token) {
+                        counts[domain, default: 0] += 1
+                    }
+                }
+            }
+        }
+        return counts.sorted {
+            $0.value == $1.value ? SearchSuggestionSource.earlier($0.key, $1.key) : $0.value > $1.value
+        }.map(\.key)
+    }
+
     static func replace(_ thread: MailThread, in db: Database) throws {
         let key = Database.Value.text(thread.id.storageKey)
         try db.run("DELETE FROM messages WHERE thread = ?", [key])

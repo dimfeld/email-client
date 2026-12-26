@@ -141,6 +141,12 @@ actor MailCache {
         try OrganizerIndex.search(text, in: db)
     }
 
+    func suggestionSource(account: String?, domains: [String]? = nil) throws -> SearchSuggestionSource {
+        try SearchSuggestionSource(
+            contacts: state.library?.contacts ?? [], account: account,
+            domains: domains ?? MailIndex.domains(account: account, in: db))
+    }
+
     func saveLibrary(_ library: Library) throws {
         try update { next in
             next.library = library
