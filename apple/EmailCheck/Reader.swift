@@ -72,6 +72,9 @@ struct Reader: View {
                     .frame(maxWidth: 760, alignment: .leading)
                     .padding(20)
                     .frame(maxWidth: .infinity)
+                    #if os(macOS)
+                        .background { PaneKeys(focusedPane: focusedPane, nav: nav) }
+                    #endif
                 }
                 .focusable()
                 .focused(focusedPane, equals: .detail)

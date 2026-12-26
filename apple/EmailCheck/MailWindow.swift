@@ -44,6 +44,8 @@ final class MailNavigation {
     var folder: MailFolder? = .inbox
     var selected: ThreadID?
     var order: [ThreadID] = []
+    // The next conversation gets a new reader, which must take focus from the old one.
+    var keepReaderFocus = false
 
     func neighbor(_ step: Int) -> ThreadID? {
         guard let selected, let index = order.firstIndex(of: selected), order.indices.contains(index + step)
@@ -139,12 +141,15 @@ struct MailWindow: View {
             ScrollViewReader { reader in
                 ConversationList()
                     .focused($focusedPane, equals: .list)
-                    .onKeyPress(.rightArrow) {
-                        guard navigation.selected != nil else { return .ignored }
-                        focusedPane = .detail
-                        return .handled
-                    }
+                    #if os(iOS)
+                        .onKeyPress(.rightArrow) {
+                            guard navigation.selected != nil else { return .ignored }
+                            focusedPane = .detail
+                            return .handled
+                        }
+                    #endif
                     .onChange(of: navigation.selected) { _, id in
+                        navigation.keepReaderFocus = id != nil && focusedPane == .detail
                         if let id { reader.scrollTo(id) }
                     }
             }

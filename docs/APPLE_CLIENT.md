@@ -58,6 +58,10 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 | Command-F                   | Search mail                                    |
 | R / A / F                   | Reply / reply all / forward the latest message |
 | J / K                       | Select the next / previous conversation        |
+| Right / Left Arrow          | Move focus to the message / list               |
+| Up / Down Arrow             | Scroll the message when it has focus (Mac)     |
+| Page Up / Page Down         | Scroll the message by one page (Mac)           |
+| Home / End                  | Go to the start / end of the message (Mac)     |
 | E                           | Archive                                        |
 | S                           | Add or remove a star                           |
 | U                           | Mark as read or unread                         |
