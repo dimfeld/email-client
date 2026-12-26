@@ -84,6 +84,9 @@ protocol MailService: Sendable {
     func threads(_ ids: [ThreadID]) async throws -> [MailThread]
     func list(_ query: ListQuery) async throws -> MailPage
     func library() async throws -> Library
+    func editOrganizer(_ request: OrganizerRequest) async throws -> OrganizerResult
+    func events(start: String, end: String) async throws -> [CalendarEntry]
+    func invitation(_ request: InvitationRequest) async throws -> CalendarEntry
     func change(_ change: MailChange) async throws -> MailThread?
     func submit(_ mail: OutgoingMail) async throws -> Delivery
     func delivery(_ ids: [UUID]) async throws -> [Delivery]
@@ -176,6 +179,22 @@ struct ServerAPI: MailService {
 
     func library() async throws -> Library {
         try await post("library", [String: String]())
+    }
+
+    func editOrganizer(_ request: OrganizerRequest) async throws -> OrganizerResult {
+        try await post("organizer", request)
+    }
+
+    func events(start: String, end: String) async throws -> [CalendarEntry] {
+        struct Page: Decodable { let events: [CalendarEntry] }
+        let page: Page = try await post("events", ["start": start, "end": end])
+        return page.events
+    }
+
+    func invitation(_ request: InvitationRequest) async throws -> CalendarEntry {
+        struct Response: Decodable { let event: CalendarEntry }
+        let result: Response = try await post("invitation", request)
+        return result.event
     }
 
     func change(_ change: MailChange) async throws -> MailThread? {

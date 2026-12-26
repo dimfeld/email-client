@@ -41,6 +41,7 @@
         let thread = try #require(try await cache.thread(cover.id))
         let latest = try #require(thread.messages.last)
         #expect(latest.actionItems.count == 1)
+        try await checkOrganizer(box, api: api, thread: thread, latest: latest, cacheURL: disk.url)
         let attachment = try #require(latest.attachments.first)
         let bytes = try await box.attachment(attachment, message: latest.id, in: thread.id)
         #expect(String(decoding: bytes, as: UTF8.self) == "Paper weight: 120 g/sq m.")
@@ -88,5 +89,78 @@
         #expect(offline.offline)
         #expect(try await offline.attachment(attachment, message: latest.id, in: thread.id) == bytes)
         #expect(try await offline.cache.search("woodcut", account: nil).first?.id == cover.id)
+    }
+
+    @MainActor
+    private func checkOrganizer(
+        _ box: Mailbox, api: ServerAPI, thread: MailThread, latest: Message, cacheURL: URL
+    ) async throws {
+        let category = try #require(try await box.editOrganizer(.createCategory("Personal")))
+        let original = try #require(box.state.library?.categories.first { $0.id == category })
+        try await box.editOrganizer(.renameCategory(original, "Home"))
+        let renamed = try #require(box.state.library?.categories.first { $0.id == category })
+        #expect(renamed.name == "Home")
+
+        let id = try #require(try await box.editOrganizer(.createNote(categoryId: category)))
+        var note = try #require(box.state.library?.notes.first { $0.id == id })
+        let first = note
+        note.title = "On paper"
+        note.body = "## New proof"
+        try await box.editOrganizer(.updateNote(note))
+        let updated = try #require(box.state.library?.notes.first { $0.id == id })
+        #expect(updated.revision == 2)
+        #expect(updated.body == note.body)
+        #expect(try await box.cache.searchOrganizer("proof").notes.contains(id))
+        do {
+            try await box.editOrganizer(.updateNote(first))
+            Issue.record("A stale editor overwrote a newer note")
+        } catch MailError.server(let code, _) { #expect(code == 409) }
+
+        let source = TodoSource(account: thread.id.account, key: thread.id.key, message: latest.id)
+        var todo = Todo.extracted(latest.actionItems[0], source: source)
+        todo.categoryId = category
+        todo.dueDate = "2030-12-12"
+        todo.dueTime = "09:30"
+        let requestID = UUID()
+        let todoId = try #require(try await box.editOrganizer(.createTodo(todo), id: requestID))
+        #expect(try await box.editOrganizer(.createTodo(todo), id: requestID) == todoId)
+        let item = try #require(box.state.library?.todos.first { $0.id == todoId })
+        #expect(item.source == source)
+        var edited = item
+        edited.completed = true
+        edited.dueTime = nil
+        edited.categoryId = nil
+        try await box.editOrganizer(.updateTodo(original: item, edited: edited))
+        let done = try #require(box.state.library?.todos.first { $0.id == todoId })
+        #expect(
+            done.completed && done.categoryId == nil && done.dueTime == nil && done.dueDate == todo.dueDate)
+        try await box.editOrganizer(.reorderTodos(categoryId: nil, ids: [todoId]))
+        try await box.editOrganizer(.deleteCategory(renamed))
+        let restored = try MailCache(url: cacheURL, serverId: api.serverId)
+        let saved = await restored.state.library
+        #expect(saved?.notes.first { $0.id == id }?.categoryId == nil)
+        #expect(saved?.todos.first { $0.id == todoId }?.completed == true)
+        try await box.editOrganizer(.deleteNote(updated))
+        try await box.editOrganizer(.deleteTodo(done))
+        #expect(try await api.library().todos.contains { $0.id == todoId } == false)
+        #expect(try await !box.cache.searchOrganizer("proof").notes.contains(id))
+
+        let invitation = try #require(box.state.library?.invitations?.first)
+        let range = CalendarRange(.month, around: try #require(invitation.start))
+        let events = try await box.calendarEvents(start: range.start, end: range.end)
+        #expect(events.contains { $0.id == invitation.id })
+        let response = try await box.changeInvitation(invitation, action: .respond(.tentative))
+        #expect(response.responseStatus == "tentative")
+        #expect(box.state.library?.invitations?.isEmpty == true)
+        #expect(box.state.library?.events.first?.responseStatus == "tentative")
+        try await box.configure(limit: 100, workOffline: true)
+        try await box.openSource(source)
+        await #expect(throws: MailError.offline) {
+            try await box.editOrganizer(.createNote(categoryId: nil))
+        }
+        await #expect(throws: MailError.offline) {
+            try await box.changeInvitation(invitation, action: .respond(.declined))
+        }
+        try await box.configure(limit: 100, workOffline: false)
     }
 #endif

@@ -10,6 +10,8 @@ final class Mailbox {
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var delayedRefresh: Task<Void, Never>?
     @ObservationIgnored private var delayedDeadline: Date?
+    @ObservationIgnored private var libraryWaiters: [CheckedContinuation<Void, Never>] = []
+    private var updatingLibrary = false
 
     private(set) var state: CachedMail
     private(set) var syncing = false
@@ -19,7 +21,7 @@ final class Mailbox {
     private(set) var syncWarning: String?
     var alert: String?
 
-    var busy: Bool { syncing || loadingPage }
+    var busy: Bool { syncing || loadingPage || updatingLibrary }
     var offline: Bool { state.info.workOffline || connectionError != nil }
     var pendingCount: Int {
         state.pending.count + state.drafts.filter(\.needsSubmission).count
@@ -56,7 +58,7 @@ final class Mailbox {
 
     func refresh() async {
         guard !stopped, !state.info.workOffline else { return }
-        if busy {
+        if syncing || loadingPage {
             refreshAgain = true
             return
         }
@@ -82,14 +84,16 @@ final class Mailbox {
                 connectionError = nil
                 await reload()
                 try await download(manifest.threads)
-                try checkActive()
-                var library: Library?
-                if manifest.libraryVersion != state.library?.version {
-                    progress = "Updating contacts and calendar"
-                    library = try await service.library()
+                try await withLibrary {
+                    var library: Library?
+                    if manifest.libraryVersion != state.library?.version {
+                        progress = "Updating organizer"
+                        library = try await service.library()
+                    }
+                    try checkActive()
+                    try await cache.finish(manifest, library: library, requestedExtras: extras)
+                    await reload()
                 }
-                try checkActive()
-                try await cache.finish(manifest, library: library, requestedExtras: extras)
             } catch is CancellationError {
                 return
             } catch {
@@ -101,6 +105,87 @@ final class Mailbox {
             }
             await reload()
         } while refreshAgain
+    }
+
+    // A sync can start while an editor saves. Serialize the library requests and
+    // their commits so a slower response cannot replace a more recent edit.
+    private func withLibrary<T>(_ operation: @MainActor () async throws -> T) async throws -> T {
+        if updatingLibrary {
+            await withCheckedContinuation { libraryWaiters.append($0) }
+        }
+        updatingLibrary = true
+        defer {
+            if libraryWaiters.isEmpty { updatingLibrary = false }
+            else { libraryWaiters.removeFirst().resume() }
+        }
+        try checkActive()
+        return try await operation()
+    }
+
+    func refreshLibrary() async throws {
+        try await withLibrary {
+            let library = try await service.library()
+            try checkActive()
+            try await cache.saveLibrary(library)
+            await reload()
+        }
+    }
+
+    @discardableResult
+    func editOrganizer(_ change: OrganizerChange, id: UUID = UUID()) async throws -> Int? {
+        try await withLibrary {
+            guard let current = state.library else { throw MailError.invalidResponse }
+            let request = OrganizerRequest(id: id, version: current.version, change: change)
+            let result = try await service.editOrganizer(request)
+            try await cache.saveLibrary(result.applying(request, to: current))
+            await reload()
+            return result.itemId
+        }
+    }
+
+    func calendarEvents(start: String, end: String) async throws -> [CalendarEntry] {
+        try checkActive()
+        return try await service.events(start: start, end: end)
+    }
+
+    func setVisibility(_ visible: Bool, calendars: [MailCalendar]) async {
+        do {
+            try await cache.setVisibility(visible, calendars: calendars)
+            await reload()
+        } catch { alert = error.localizedDescription }
+    }
+
+    func changeInvitation(_ event: CalendarEntry, action: InvitationAction) async throws -> CalendarEntry {
+        try await withLibrary {
+            guard var library = state.library else { throw MailError.invalidResponse }
+            let saved = try await service.invitation(InvitationRequest(event: event, action: action))
+            guard saved.id == event.id else { throw MailError.invalidResponse }
+            library.invitations?.removeAll { $0.id == saved.id }
+            if let index = library.events.firstIndex(where: { $0.id == saved.id }) {
+                library.events[index] = saved
+            }
+            // Keep the prior version so the next sync can include other calendar changes.
+            try await cache.saveLibrary(library)
+            await reload()
+            return saved
+        }
+    }
+
+    func openSource(_ source: TodoSource) async throws {
+        let id = source.thread
+        if try await cache.thread(id)?.messages.contains(where: { $0.id == source.message }) == true {
+            return
+        }
+        try checkActive()
+        let threads = try await service.threads([id])
+        try checkActive()
+        guard let thread = threads.first, thread.id == id,
+            thread.messages.contains(where: { $0.id == source.message })
+        else { throw MailError.missingThread }
+        try await cache.accept([thread], requested: [id])
+        try await cache.remember([id])
+        await reload()
+        guard state.rows[id] != nil else { throw MailError.missingThread }
     }
 
     private func download(_ versions: [ThreadVersion]) async throws {

@@ -4,6 +4,7 @@ struct CacheInfo: Codable, Sendable {
     let serverId: String
     var accounts: [Account] = []
     var categories: [MailCategory] = []
+    var calendarVisibility: [String: Bool]?
     var lastSync: Date?
     var extra: [ThreadID] = []
     private var pinnedIDs: Set<ThreadID>?
@@ -86,6 +87,7 @@ actor MailCache {
               PRIMARY KEY (draft, id)
             );
             \(MailIndex.schema)
+            \(OrganizerIndex.schema)
             """)
         let info = try db.value(CacheInfo.self, for: "info") ?? CacheInfo(serverId: serverId)
         guard info.serverId == serverId else { throw MailError.wrongServer }
@@ -94,6 +96,7 @@ actor MailCache {
         state.pending = try db.value([PendingChange].self, for: "pending") ?? []
         state.drafts = try db.value([LocalDraft].self, for: "drafts") ?? []
         state.library = try db.value(Library.self, for: "library")
+        try OrganizerIndex.replace(state.library, in: db)
         let rows = try db.query("SELECT summary FROM threads WHERE summary IS NOT NULL") {
             try $0.decode(ThreadSummary.self)
         }
@@ -132,6 +135,27 @@ actor MailCache {
         let keys = try MailIndex.search(text, account: account, in: db)
         let rows = Dictionary(uniqueKeysWithValues: state.rows.values.map { ($0.id.storageKey, $0) })
         return keys.compactMap { rows[$0] }
+    }
+
+    func searchOrganizer(_ text: String) throws -> OrganizerMatches {
+        try OrganizerIndex.search(text, in: db)
+    }
+
+    func saveLibrary(_ library: Library) throws {
+        try update { next in
+            next.library = library
+            try db.save(library, for: "library")
+            try OrganizerIndex.replace(library, in: db)
+        }
+    }
+
+    func setVisibility(_ visible: Bool, calendars: [MailCalendar]) throws {
+        try update { next in
+            var overrides = next.info.calendarVisibility ?? [:]
+            for calendar in calendars { overrides[calendar.id] = visible }
+            next.info.calendarVisibility = overrides
+            try db.save(next.info, for: "info")
+        }
     }
 
     func changed(_ versions: [ThreadVersion]) throws -> [ThreadID] {
@@ -202,6 +226,7 @@ actor MailCache {
             if let library {
                 next.library = library
                 try db.save(library, for: "library")
+                try OrganizerIndex.replace(library, in: db)
             }
             let pending = Set(next.pending.map(\.change.thread))
             for id in next.rows.keys where !keep.contains(id) && !pending.contains(id) {
@@ -469,6 +494,8 @@ actor MailCache {
             try db.run("DELETE FROM state WHERE key = 'library'")
             next.rows.removeAll()
             next.library = nil
+            try OrganizerIndex.replace(nil, in: db)
+            next.info.calendarVisibility = nil
             next.info.extra.removeAll()
             next.info.pinned.removeAll()
             next.info.lastSync = nil

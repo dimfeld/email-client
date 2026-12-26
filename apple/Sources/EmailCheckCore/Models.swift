@@ -6,6 +6,7 @@ struct Account: Codable, Identifiable, Sendable {
     let alias: String?
     let connected: Bool
     var hasOlder: Bool?
+    var contactsSyncedAt: String?
 
     var id: String { email }
     var name: String { alias ?? displayName ?? email }
@@ -199,15 +200,16 @@ enum MailFolder: Hashable, Sendable {
 }
 
 struct Library: Codable, Sendable {
-    let version: String
+    var version: String
     let start: String
     let end: String
     let contacts: [Contact]
     let calendars: [MailCalendar]
-    let events: [CalendarEntry]
-    let categories: [OrganizerCategory]
-    let notes: [Note]
-    let todos: [Todo]
+    var events: [CalendarEntry]
+    var invitations: [CalendarEntry]?
+    var categories: [OrganizerCategory]
+    var notes: [Note]
+    var todos: [Todo]
 }
 
 struct Contact: Codable, Identifiable, Sendable {
@@ -219,7 +221,11 @@ struct Contact: Codable, Identifiable, Sendable {
     let organization: String?
 
     var id: String { accountEmail + "\0" + resourceName }
-    var name: String { displayName.isEmpty ? emails.first ?? phones.first ?? "No name" : displayName }
+    var name: String {
+        if !displayName.isEmpty { return displayName }
+        if let organization, !organization.isEmpty { return organization }
+        return emails.first ?? phones.first ?? "Unnamed contact"
+    }
 }
 
 struct MailCalendar: Codable, Identifiable, Sendable {
@@ -227,10 +233,11 @@ struct MailCalendar: Codable, Identifiable, Sendable {
     let calendarId: String
     let summary: String
     let selected: Bool
+    var backgroundColor: String?
     var id: String { accountEmail + "\0" + calendarId }
 }
 
-struct CalendarEntry: Codable, Identifiable, Sendable {
+struct CalendarEntry: Codable, Identifiable, Equatable, Sendable {
     let accountEmail: String
     let calendarId: String
     let eventId: String
@@ -243,28 +250,14 @@ struct CalendarEntry: Codable, Identifiable, Sendable {
     let organizer: String?
     let attendees: [String]
     let responseStatus: String?
+    var status: String?
+    var htmlLink: String?
 
     var calendarKey: String { accountEmail + "\0" + calendarId }
     var id: String { calendarKey + "\0" + eventId }
 
-    private func time(_ value: String) -> Date? {
-        if allDay {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = .current
-            return calendar.date(from: Self.dateParts(value))
-        }
-        return (try? Date(value, strategy: .iso8601))
-            ?? (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
-    }
-
-    private static func dateParts(_ text: String) -> DateComponents {
-        let parts = text.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return DateComponents() }
-        return DateComponents(year: parts[0], month: parts[1], day: parts[2])
-    }
-
-    var start: Date? { time(startAt) }
-    var end: Date? { time(endAt) }
+    var start: Date? { allDay ? LocalDay.date(startAt) : Date.timestamp(startAt) }
+    var end: Date? { allDay ? LocalDay.date(endAt) : Date.timestamp(endAt) }
 
     func occurs(on day: Date, calendar: Calendar = .current) -> Bool {
         guard let start, let end, let interval = calendar.dateInterval(of: .day, for: day) else {
@@ -274,30 +267,54 @@ struct CalendarEntry: Codable, Identifiable, Sendable {
     }
 }
 
-struct OrganizerCategory: Codable, Identifiable, Sendable {
+struct OrganizerCategory: Codable, Identifiable, Equatable, Sendable {
     let id: Int
     let name: String
 }
 
-struct Note: Codable, Identifiable, Sendable {
+struct Note: Codable, Identifiable, Equatable, Sendable {
     let id: Int
-    let title: String
-    let body: String
-    let categoryId: Int?
+    var title: String
+    var body: String
+    var categoryId: Int?
     let updatedAt: String
+    // Older offline copies did not store edit metadata. Refresh them before editing.
+    var createdAt: String?
+    var revision: Int?
 }
 
-struct Todo: Codable, Identifiable, Sendable {
+struct TodoSource: Codable, Equatable, Sendable {
+    let account: String
+    let key: String
+    let message: String
+
+    var thread: ThreadID { ThreadID(account: account, key: key) }
+}
+
+struct Todo: Codable, Identifiable, Equatable, Sendable {
     let id: Int
-    let title: String
-    let description: String
-    let categoryId: Int?
-    let dueDate: String?
-    let dueTime: String?
-    let completedAt: String?
+    var title: String
+    var description: String = ""
+    var categoryId: Int?
+    var dueDate: String?
+    var dueTime: String?
+    var completedAt: String?
+    var position: Int?
+    var createdAt: String?
+    var source: TodoSource?
+
+    var completed: Bool {
+        get { completedAt != nil }
+        set { completedAt = newValue ? (completedAt ?? Date.now.ISO8601Format()) : nil }
+    }
 }
 
 extension Date {
+    static func timestamp(_ value: String) -> Date? {
+        (try? Date(value, strategy: .iso8601))
+            ?? (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    }
+
     init(milliseconds: Int64) {
         self.init(timeIntervalSince1970: Double(milliseconds) / 1000)
     }

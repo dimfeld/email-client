@@ -88,6 +88,21 @@ actor FixtureService: MailService {
             notes: [], todos: [])
     }
 
+    func editOrganizer(_ request: OrganizerRequest) throws -> OrganizerResult {
+        try check()
+        throw MailError.invalidResponse
+    }
+
+    func events(start: String, end: String) throws -> [CalendarEntry] {
+        try check()
+        return []
+    }
+
+    func invitation(_ request: InvitationRequest) throws -> CalendarEntry {
+        try check()
+        throw MailError.invalidResponse
+    }
+
     func change(_ change: MailChange) throws -> MailThread? {
         try check()
         if reject == change.thread { throw MailError.server(409, "Review this thread.") }
