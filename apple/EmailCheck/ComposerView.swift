@@ -1,0 +1,260 @@
+import SwiftUI
+
+struct ComposerView: View {
+    @State private var mail: OutgoingMail
+    @State private var showCopies: Bool
+    @State private var issue: String?
+    @State private var confirmSend = false
+    @State private var confirmDiscard = false
+    @State private var closing = false
+    @State private var saved = false
+    @FocusState private var focused: Field?
+    @Environment(Mailbox.self) private var box
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
+    private enum Field { case to, cc, bcc, subject, text }
+
+    init(mail: OutgoingMail) {
+        _mail = State(initialValue: mail)
+        _showCopies = State(initialValue: !mail.cc.isEmpty || !mail.bcc.isEmpty)
+    }
+
+    private var suggestions: [String] {
+        guard focused == .to else { return [] }
+        let typed = mail.to.components(separatedBy: ",").last?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard !typed.isEmpty, let contacts = box.state.library?.contacts else { return [] }
+        var found: [String] = []
+        for contact in contacts where contact.accountEmail == mail.account {
+            for email in contact.emails where email != typed && !found.contains(email) {
+                if contact.name.localizedCaseInsensitiveContains(typed)
+                    || email.localizedCaseInsensitiveContains(typed)
+                {
+                    found.append(email)
+                    if found.count == 4 { return found }
+                }
+            }
+        }
+        return found
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("From").foregroundStyle(.secondary)
+                    Picker("From", selection: $mail.account) {
+                        ForEach(box.state.info.accounts) { account in
+                            Text(account.email).tag(account.email)
+                        }
+                    }
+                    .labelsHidden()
+                    .disabled(mail.mode != .new)
+                    Spacer()
+                    Button("Cc/Bcc") { showCopies.toggle() }
+                        .buttonStyle(.borderless)
+                }
+                Divider()
+                recipient("To", value: $mail.to, field: .to)
+                ForEach(suggestions, id: \.self) { email in
+                    Button(email) {
+                        var addresses = mail.to.components(separatedBy: ",")
+                        addresses[addresses.count - 1] = (addresses.count > 1 ? " " : "") + email
+                        mail.to = addresses.joined(separator: ",")
+                        focused = .subject
+                    }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                }
+                if showCopies {
+                    Divider()
+                    recipient("Cc", value: $mail.cc, field: .cc)
+                    Divider()
+                    recipient("Bcc", value: $mail.bcc, field: .bcc)
+                }
+                Divider()
+                TextField("Subject", text: $mail.subject)
+                    .font(.headline).focused($focused, equals: .subject)
+                    .onSubmit { focused = .text }
+                    .accessibilityIdentifier("subject")
+                Divider()
+                TextEditor(text: $mail.text)
+                    .font(.body)
+                    .focused($focused, equals: .text)
+                    .accessibilityLabel("Message")
+                    .accessibilityIdentifier("messageText")
+                if mail.mode == .forward {
+                    Label("The server includes the original attachments.", systemImage: "paperclip")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Discard", role: .destructive) { confirmDiscard = true }
+                        .buttonStyle(.borderless)
+                    Spacer()
+                    Text(saved ? "Saved on this device" : "Local draft")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+            .textFieldStyle(.plain)
+            .navigationTitle(mail.mode == .new ? "New Message" : mail.mode == .forward ? "Forward" : "Reply")
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { close(send: false) }.keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send", systemImage: "paperplane.fill") { confirmSend = true }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!mail.hasRecipient || mail.account.isEmpty)
+                        .accessibilityIdentifier("send")
+                }
+            }
+            .disabled(closing)
+            .confirmationDialog(
+                "Send from \(mail.account)?", isPresented: $confirmSend, titleVisibility: .visible
+            ) {
+                Button(box.offline ? "Send When Online" : "Send") { close(send: true) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "Recipients  \([mail.to,mail.cc,mail.bcc].filter{!$0.isEmpty}.joined(separator:", "))\nThe app submits this message when it connects. You have 10 seconds to undo after the server queues it."
+                )
+            }
+            .confirmationDialog(
+                "Discard this local draft?", isPresented: $confirmDiscard, titleVisibility: .visible
+            ) {
+                Button("Discard", role: .destructive) {
+                    closing = true
+                    Task {
+                        if let existing = box.state.drafts.first(where: { $0.id == mail.id }) {
+                            await box.discardDraft(existing)
+                        }
+                        dismiss()
+                    }
+                }
+            }
+            .issueAlert($issue)
+        }
+        .interactiveDismissDisabled()
+        .panelSize(width: 610, height: 540)
+        .onAppear { focused = mail.to.isEmpty ? .to : .text }
+        .task(id: mail) {
+            saved = false
+            do {
+                try await Task.sleep(for: .milliseconds(700))
+                await autosave()
+            } catch {}
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .inactive { Task { await autosave() } }
+        }
+    }
+
+    private func recipient(_ label: String, value: Binding<String>, field: Field) -> some View {
+        HStack {
+            Text(label).foregroundStyle(.secondary)
+            TextField("Address", text: value)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                #endif
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("address." + label)
+                .focused($focused, equals: field)
+        }
+    }
+
+    private func autosave() async {
+        guard !closing, !mail.isEmpty else { return }
+        let current = mail
+        do {
+            try await box.save(current, send: false)
+            saved = current == mail
+        } catch { if !closing { issue = error.localizedDescription } }
+    }
+
+    private func close(send: Bool) {
+        closing = true
+        Task {
+            do {
+                if !mail.isEmpty || box.state.drafts.contains(where: { $0.id == mail.id }) {
+                    try await box.save(mail, send: send)
+                }
+                dismiss()
+            } catch {
+                issue = error.localizedDescription
+                closing = false
+            }
+        }
+    }
+}
+
+struct DraftsView: View {
+    @Environment(Mailbox.self) private var box
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing: OutgoingMail?
+    @State private var remove: LocalDraft?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if box.state.drafts.isEmpty {
+                    ContentUnavailableView(
+                        "No Drafts", systemImage: "doc",
+                        description: Text("Messages you start on this device appear here."))
+                }
+                ForEach(box.state.drafts) { draft in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(draft.mail.subject.isEmpty ? "(No subject)" : draft.mail.subject)
+                                .font(.headline).lineLimit(1)
+                            Spacer()
+                            Text(draft.status.title).font(.caption)
+                        }
+                        Text(draft.mail.to).lineLimit(1)
+                        Text(draft.mail.account).font(.callout).foregroundStyle(.secondary)
+                        if let error = draft.error { Text(error).foregroundStyle(.orange) }
+                        if draft.status == .uncertain || draft.status == .failed {
+                            Text(
+                                "Check Gmail Sent and the web outbox before you try again. This app will not send another copy."
+                            )
+                            .foregroundStyle(.orange)
+                        }
+                        if draft.status == .draft {
+                            Text("Open Drafts in the web app to edit this message.")
+                        }
+                        HStack {
+                            if draft.canEdit {
+                                Button("Edit") { editing = draft.mail }
+                            }
+                            if draft.status == .waiting || draft.status == .queued {
+                                Button("Undo Send") { Task { await box.undoSend(draft) } }
+                            }
+                            if draft.canEdit || [.draft, .uncertain, .failed].contains(draft.status) {
+                                Button(draft.canEdit ? "Discard" : "Remove from List", role: .destructive) {
+                                    remove = draft
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }.padding(.vertical, 6)
+                }
+            }
+            .navigationTitle("Drafts & Outbox")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .confirmationDialog(
+                "Remove the local copy?",
+                isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
+                titleVisibility: .visible, presenting: remove
+            ) { item in
+                Button("Remove", role: .destructive) { Task { await box.discardDraft(item) } }
+            }
+            .sheet(item: $editing) { mail in ComposerView(mail: mail) }
+        }
+        .panelSize()
+    }
+}

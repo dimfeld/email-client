@@ -1,0 +1,322 @@
+import SwiftUI
+
+enum Organizer: String, CaseIterable, Identifiable {
+    case calendar = "Calendar"
+    case contacts = "Contacts"
+    case todos = "To-dos"
+    case notes = "Notes"
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .calendar: "calendar"
+        case .contacts: "person.2"
+        case .todos: "checklist"
+        case .notes: "note.text"
+        }
+    }
+}
+
+enum Panel: Identifiable {
+    case settings, drafts, changes
+    case compose(OutgoingMail)
+    case organizer(Organizer)
+
+    var id: String {
+        switch self {
+        case .settings: "settings"
+        case .drafts: "drafts"
+        case .changes: "changes"
+        case .compose(let mail): mail.id.uuidString
+        case .organizer(let type): type.rawValue
+        }
+    }
+}
+
+@MainActor @Observable
+final class MailNavigation {
+    var account: String?
+    var folder: MailFolder? = .inbox
+    var selected: ThreadID?
+    var panel: Panel?
+    var trash: ThreadSummary?
+    var search = ""
+
+    func compose(in box: Mailbox) {
+        let available = box.state.info.accounts
+        let sender = account ?? available.first(where: \.connected)?.email ?? available.first?.email
+        guard let sender else { return }
+        panel = .compose(OutgoingMail(account: sender))
+    }
+
+    func perform(_ action: MailAction, on row: ThreadSummary, in box: Mailbox) {
+        if action == .delete {
+            trash = row
+            return
+        }
+        Task {
+            await box.change(action, thread: row.id)
+            if selected == row.id, search.isEmpty,
+                let updated = box.state.rows[row.id], folder?.includes(updated) == false
+            {
+                selected = nil
+            }
+        }
+    }
+}
+
+extension MailFolder {
+    func title(in info: CacheInfo) -> String {
+        switch self {
+        case .inbox: "Inbox"
+        case .important: "All Important"
+        case .useful: "Useful Now"
+        case .pending: "Needs Classification"
+        case .starred: "Starred"
+        case .snoozed: "Snoozed"
+        case .sent: "Sent"
+        case .all: "All Mail"
+        case .category(let id): info.categories.first { $0.id == id }?.name ?? "Category"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .inbox: "tray"
+        case .important: "exclamationmark.circle"
+        case .useful: "sparkles"
+        case .pending: "questionmark.folder"
+        case .starred: "star"
+        case .snoozed: "clock"
+        case .sent: "paperplane"
+        case .all: "tray.full"
+        case .category: "tag"
+        }
+    }
+}
+
+struct MailWindow: View {
+    @Environment(Mailbox.self) private var box
+    @State private var navigation = MailNavigation()
+    @State private var compactColumn = NavigationSplitViewColumn.content
+    @State private var columns = NavigationSplitViewVisibility.all
+
+    var body: some View {
+        @Bindable var nav = navigation
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 300)
+        } content: {
+            ConversationList()
+                .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 480)
+        } detail: {
+            if let id = navigation.selected, let row = box.state.rows[id] {
+                Reader(row: row).id(id)
+            } else {
+                ContentUnavailableView(
+                    "Select a Conversation", systemImage: "envelope.open",
+                    description: Text("\(box.state.rows.count) conversations saved on this device"))
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: navigation.account) {
+            navigation.selected = nil
+            navigation.search = ""
+        }
+        .onChange(of: navigation.folder) { _, folder in
+            if folder != nil {
+                navigation.selected = nil
+                navigation.search = ""
+            }
+        }
+        .onChange(of: box.state.info.accounts.map(\.email)) { _, emails in
+            if let account = nav.account, !emails.contains(account) { nav.account = nil }
+        }
+        .onChange(of: box.state.info.categories.map(\.id)) { _, ids in
+            if case .category(let id) = nav.folder, !ids.contains(id) { nav.folder = .inbox }
+        }
+        .confirmationDialog(
+            "Move “\(nav.trash?.subject ?? "")” to Gmail Trash?",
+            isPresented: Binding(get: { nav.trash != nil }, set: { if !$0 { nav.trash = nil } }),
+            titleVisibility: .visible, presenting: nav.trash
+        ) { row in
+            Button("Move to Trash", role: .destructive) {
+                if nav.selected == row.id { nav.selected = nil }
+                Task { await box.change(.delete, thread: row.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { row in
+            Text("This moves \(row.messageCount) messages for \(row.id.account) when the app connects.")
+        }
+        .sheet(item: $nav.panel) { panel in
+            Group {
+                switch panel {
+                case .settings: ServerSettings()
+                case .changes: PendingChangesView()
+                case .drafts: DraftsView()
+                case .compose(let mail): ComposerView(mail: mail)
+                case .organizer(let kind): OrganizerView(kind: kind, account: nav.account)
+                }
+            }
+            .environment(navigation)
+        }
+        .alert(
+            "Email Check",
+            isPresented: Binding(get: { box.alert != nil }, set: { if !$0 { box.alert = nil } })
+        ) {
+            Button("OK") { box.alert = nil }
+        } message: {
+            Text(box.alert ?? "")
+        }
+        .environment(navigation)
+    }
+}
+
+private struct Sidebar: View {
+    @Environment(MailNavigation.self) private var nav
+    @Environment(Mailbox.self) private var box
+    @State private var showCategories = true
+
+    var body: some View {
+        @Bindable var nav = nav
+        List(selection: $nav.folder) {
+            if box.state.info.accounts.count > 1 {
+                Section {
+                    Picker("Account", selection: $nav.account) {
+                        Text("All Accounts").tag(String?.none)
+                        ForEach(box.state.info.accounts) { item in
+                            Text(item.name).tag(Optional(item.email))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .accessibilityLabel("Account")
+                }
+            }
+            Section("Mailboxes") {
+                folder(.inbox)
+                folder(.important)
+                folder(.useful)
+                folder(.starred)
+                folder(.snoozed)
+                folder(.sent)
+                Button {
+                    nav.panel = .drafts
+                } label: {
+                    Label("Drafts & Outbox", systemImage: "doc.badge.clock")
+                }.badge(box.state.drafts.count)
+                folder(.all)
+            }
+            Section("Categories", isExpanded: $showCategories) {
+                ForEach(box.state.info.categories) { category in
+                    folder(.category(category.id))
+                }
+                folder(.pending)
+            }
+            Section("Organizer") {
+                ForEach(Organizer.allCases) { section in
+                    Button {
+                        nav.panel = .organizer(section)
+                    } label: {
+                        Label(section.rawValue, systemImage: section.symbol)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationTitle("Email Check")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack {
+                    Button {
+                        nav.panel = .settings
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }.keyboardShortcut(",", modifiers: .command)
+                    Spacer()
+                    if box.pendingCount > 0 {
+                        Button {
+                            nav.panel = box.state.pending.isEmpty ? .drafts : .changes
+                        } label: {
+                            Label("\(box.pendingCount)", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding()
+            }.background(.bar)
+        }
+    }
+
+    private func folder(_ type: MailFolder) -> some View {
+        let count = box.state.rows.values.lazy.filter { row in
+            (nav.account == nil || nav.account == row.id.account) && row.unread && type.includes(row)
+        }.count
+        return NavigationLink(value: type) {
+            Label(type.title(in: box.state.info), systemImage: type.symbol)
+        }.badge(count)
+    }
+}
+
+struct SyncBar: View {
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }) {
+                HStack {
+                    Label(draft.status.title, systemImage: "paperplane").lineLimit(1)
+                    Spacer()
+                    Button("Undo Send") { Task { await box.undoSend(draft) } }
+                        .fontWeight(.semibold)
+                }.padding(.horizontal).padding(.top, 10)
+            }
+            HStack(spacing: 8) {
+                if box.busy { ProgressView().controlSize(.small) }
+                Button {
+                    nav.panel = .settings
+                } label: {
+                    if let progress = box.progress {
+                        Text(progress)
+                    } else if box.offline {
+                        Label("Offline", systemImage: "wifi.slash").foregroundStyle(.orange)
+                    } else if box.syncWarning != nil {
+                        Label("Sync paused", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    } else if let last = box.state.info.lastSync {
+                        Label("Synced \(last, style:.relative) ago", systemImage: "checkmark.icloud")
+                    } else {
+                        Text("No saved mail")
+                    }
+                }
+                .lineLimit(1)
+                .foregroundStyle(.secondary)
+                Spacer()
+                if !box.state.pending.isEmpty {
+                    Button {
+                        nav.panel = .changes
+                    } label: {
+                        let needsReview = box.state.pending.contains { $0.error != nil }
+                        Label(
+                            "\(box.state.pending.count) pending",
+                            systemImage: needsReview ? "exclamationmark.triangle" : "clock"
+                        )
+                        .foregroundStyle(needsReview ? Color.orange : Color.accentColor)
+                    }
+                } else if !box.state.drafts.isEmpty {
+                    Button {
+                        nav.panel = .drafts
+                    } label: {
+                        Label("\(box.state.drafts.count)", systemImage: "doc.badge.clock")
+                    }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 11)
+        }
+        .font(.callout)
+        .buttonStyle(.plain)
+        .background(.bar)
+    }
+}

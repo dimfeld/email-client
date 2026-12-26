@@ -1,0 +1,276 @@
+import SwiftUI
+
+struct ConversationList: View {
+    @Environment(MailNavigation.self) private var nav
+    @Environment(Mailbox.self) private var box
+    @State private var matches: [ThreadID] = []
+    @State private var remote: [ThreadID] = []
+    @State private var offset = 0
+    @State private var hasMore = true
+    @State private var searching = false
+    @State private var issue: String?
+
+    private var folder: MailFolder { nav.folder ?? .inbox }
+    private var query: ListQuery { ListQuery(account: nav.account, folder: folder, search: nav.search) }
+    private var filtering: Bool { !query.search.isEmpty }
+
+    private var visible: [ThreadSummary] {
+        if !filtering { return box.state.list(account: nav.account, folder: folder) }
+        var seen = Set<ThreadID>()
+        return (remote + matches).filter { seen.insert($0).inserted }.compactMap { box.state.rows[$0] }
+    }
+
+    var body: some View {
+        @Bindable var nav = nav
+        let rows = visible
+        List(selection: $nav.selected) {
+            if filtering {
+                Section {
+                    if hasMore && !box.state.info.workOffline {
+                        Button(
+                            offset == 0 ? "Search All Mail on Server" : "Get More Results",
+                            systemImage: "magnifyingglass"
+                        ) { fetchMore() }
+                        .disabled(box.busy)
+                    }
+                    Text(offset == 0 ? "Searching saved mail" : "Server and saved results")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let issue { Text(issue).foregroundStyle(.secondary) }
+            if rows.isEmpty && !searching {
+                placeholder
+            }
+            ForEach(rows) { row in
+                NavigationLink(value: row.id) {
+                    ConversationRow(row: row, showRecipient: folder == .sent && !filtering)
+                        .padding(.vertical, 5)
+                }
+                .accessibilityIdentifier("thread." + row.id.key)
+                .contextMenu { ConversationActions(row: row) }
+                .swipeActions(edge: .leading) {
+                    ChangeButton(action: row.unread ? .markRead : .markUnread, row: row).tint(.accentColor)
+                    ChangeButton(action: row.starred ? .unstar : .star, row: row).tint(.orange)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    ChangeButton(action: .delete, row: row).tint(.red)
+                    if row.inbox {
+                        ChangeButton(action: .archive, row: row).tint(.blue)
+                    }
+                }
+            }
+            if !filtering && hasMore && !box.state.info.workOffline && box.state.info.lastSync != nil {
+                Button("Load Older Mail", systemImage: "arrow.down.circle") { fetchMore() }
+                    .disabled(box.busy)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .buttonStyle(.borderless)
+            }
+        }
+        .listStyle(.plain)
+        .animation(.default, value: box.state.pending.map(\.id))
+        .navigationTitle(folder.title(in: box.state.info))
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(
+                text: $nav.search, placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search mail")
+        #else
+            .searchable(text: $nav.search, placement: .toolbar, prompt: "Search mail")
+        #endif
+        .refreshable { await box.refresh() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { SyncBar() }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await box.refresh() } }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(box.busy || box.state.info.workOffline)
+                Button("Compose", systemImage: "square.and.pencil") { nav.compose(in: box) }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(box.state.info.accounts.isEmpty)
+                    .accessibilityIdentifier("compose")
+            }
+        }
+        .onChange(of: query) {
+            hasMore = true
+            offset = 0
+            issue = nil
+            matches = []
+            remote = []
+        }
+        .task(id: SearchTask(query: query, revision: box.state.revision)) {
+            guard filtering else {
+                searching = false
+                return
+            }
+            searching = true
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+                let results = try await box.cache.search(query.search, account: query.account)
+                try Task.checkCancellation()
+                matches = results.map(\.id)
+            } catch {
+                if !Task.isCancelled { issue = error.localizedDescription }
+            }
+            if !Task.isCancelled { searching = false }
+        }
+    }
+
+    private struct SearchTask: Equatable {
+        let query: ListQuery
+        let revision: Int
+    }
+
+    @ViewBuilder private var placeholder: some View {
+        if filtering {
+            ContentUnavailableView(
+                "No Matches", systemImage: "magnifyingglass",
+                description: Text("Try a word, an address or a phrase in quotes."))
+        } else if box.state.info.lastSync == nil && box.syncing {
+            ProgressView("Saving mail for offline use").frame(maxWidth: .infinity).padding()
+        } else if box.state.info.accounts.isEmpty && box.state.info.lastSync != nil {
+            ContentUnavailableView(
+                "No Accounts", systemImage: "person.crop.circle.badge.plus",
+                description: Text("Connect a Google account in the web app."))
+        } else if box.offline {
+            ContentUnavailableView(
+                "No Saved Mail", systemImage: "wifi.slash",
+                description: Text("Connect to your server to refresh this mailbox."))
+        } else {
+            ContentUnavailableView(
+                "No Conversations", systemImage: folder.symbol,
+                description: Text("There is no saved mail in this view."))
+        }
+    }
+
+    private func fetchMore() {
+        let original = query
+        let previous = Set(visible.map(\.id))
+        issue = nil
+        Task {
+            do {
+                // A local view can include older, starred or manually saved threads.
+                // Advance by server offsets until we find a new result.
+                while query == original && hasMore {
+                    var pageQuery = original
+                    pageQuery.offset = offset
+                    let page = try await box.loadPage(pageQuery)
+                    guard query == original else { return }
+                    offset += page.threads.count
+                    hasMore = page.hasMore && !page.threads.isEmpty
+                    let ids = page.threads.map(\.id)
+                    if filtering {
+                        remote.append(contentsOf: ids)
+                        return
+                    }
+                    if ids.contains(where: { !previous.contains($0) }) { return }
+                }
+            } catch {
+                if query == original { issue = error.localizedDescription }
+            }
+        }
+    }
+}
+
+private struct ConversationRow: View {
+    @Environment(Mailbox.self) private var box
+    let row: ThreadSummary
+    let showRecipient: Bool
+
+    var body: some View {
+        let name = Message.name(showRecipient ? row.to : row.from)
+        HStack(alignment: .top, spacing: 10) {
+            VStack(spacing: 7) {
+                Circle().fill(row.unread ? Color.accentColor : .clear).frame(width: 8, height: 8)
+                if row.starred {
+                    Image(systemName: "star.fill").foregroundStyle(.orange).font(.caption2)
+                        .accessibilityLabel("Starred")
+                }
+            }.frame(width: 10).padding(.top, 5)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(showRecipient ? "To \(name)" : name)
+                        .font(.headline).fontWeight(row.unread ? .bold : .medium)
+                        .lineLimit(1)
+                    if row.messageCount > 1 {
+                        Text("\(row.messageCount)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if row.hasAttachments {
+                        Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(timestamp).font(.caption).foregroundStyle(.secondary).fixedSize()
+                }
+                Text(row.subject).font(.body).fontWeight(row.unread ? .semibold : .regular).lineLimit(1)
+                if !row.snippet.isEmpty {
+                    Text(row.snippet).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let wake = row.wakeDate {
+                    Label(wake.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
+                        .font(.caption).foregroundStyle(.orange)
+                } else if let category = box.state.info.categories.first(where: { $0.id == row.category }) {
+                    HStack(spacing: 4) {
+                        if row.important { Image(systemName: "exclamationmark.circle.fill") }
+                        Text(category.name).lineLimit(1)
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(row.important ? Color.accentColor : Color.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(row.unread ? "Unread" : "Read")
+    }
+
+    private var timestamp: String {
+        if Calendar.current.isDateInToday(row.date) {
+            return row.date.formatted(date: .omitted, time: .shortened)
+        }
+        if Calendar.current.isDateInYesterday(row.date) { return "Yesterday" }
+        return row.date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+extension MailAction {
+    var symbol: String {
+        switch self {
+        case .archive: "archivebox"
+        case .unarchive: "tray.and.arrow.down"
+        case .markRead: "envelope.open"
+        case .markUnread: "envelope.badge"
+        case .star: "star"
+        case .unstar: "star.slash"
+        case .delete: "trash"
+        }
+    }
+}
+
+struct ChangeButton: View {
+    let action: MailAction
+    let row: ThreadSummary
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
+
+    var body: some View {
+        Button(role: action == .delete ? .destructive : nil) {
+            nav.perform(action, on: row, in: box)
+        } label: {
+            Label(action.title, systemImage: action.symbol)
+        }
+        .help(action.title)
+    }
+}
+
+struct ConversationActions: View {
+    let row: ThreadSummary
+
+    var body: some View {
+        ChangeButton(action: row.unread ? .markRead : .markUnread, row: row)
+        ChangeButton(action: row.starred ? .unstar : .star, row: row)
+        if row.inbox || (!row.labels.contains("SENT") && row.wakeDate == nil) {
+            ChangeButton(action: row.inbox ? .archive : .unarchive, row: row)
+        }
+        Divider()
+        ChangeButton(action: .delete, row: row)
+    }
+}

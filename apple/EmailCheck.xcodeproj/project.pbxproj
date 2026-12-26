@@ -1,0 +1,138 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		12A000000000000000000007 /* email-check-192.png in Resources */ = {isa = PBXBuildFile; fileRef = 12A000000000000000000006; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		12A000000000000000000001 /* Email Check.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "Email Check.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		12A000000000000000000002 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/App.xcconfig; sourceTree = "<group>"; };
+		12A000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
+		12A000000000000000000004 /* EmailCheck.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Config/EmailCheck.entitlements; sourceTree = "<group>"; };
+		12A000000000000000000006 /* email-check-192.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "../static/icons/email-check-192.png"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		12B000000000000000000001 /* EmailCheck */ = {isa = PBXFileSystemSynchronizedRootGroup; path = EmailCheck; sourceTree = "<group>"; };
+		12B000000000000000000002 /* EmailCheckCore */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Sources/EmailCheckCore; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		12C000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				12B000000000000000000001 /* EmailCheck */,
+				12B000000000000000000002 /* EmailCheckCore */,
+				12A000000000000000000002 /* App.xcconfig */,
+				12A000000000000000000003 /* Info.plist */,
+				12A000000000000000000004 /* EmailCheck.entitlements */,
+				12A000000000000000000006 /* email-check-192.png */,
+				12C000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		12C000000000000000000002 /* Products */ = {isa = PBXGroup; children = (12A000000000000000000001,); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		12D000000000000000000001 /* EmailCheck */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 12F000000000000000000002;
+			buildPhases = (
+				12E000000000000000000001 /* Sources */,
+				12E000000000000000000002 /* Frameworks */,
+				12E000000000000000000003 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				12B000000000000000000001 /* EmailCheck */,
+				12B000000000000000000002 /* EmailCheckCore */,
+			);
+			name = EmailCheck;
+			productName = EmailCheck;
+			productReference = 12A000000000000000000001;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		12D000000000000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; };
+			buildConfigurationList = 12F000000000000000000001;
+			developmentRegion = en;
+			knownRegions = (en, Base,);
+			mainGroup = 12C000000000000000000001;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 12C000000000000000000002;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (12D000000000000000000001,);
+		};
+/* End PBXProject section */
+
+		12E000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		12E000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		12E000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (12A000000000000000000007,); runOnlyForDeploymentPostprocessing = 0; };
+
+/* Begin XCBuildConfiguration section */
+		12F100000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		12F100000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		12F100000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 12A000000000000000000002;
+			buildSettings = {};
+			name = Debug;
+		};
+		12F100000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 12A000000000000000000002;
+			buildSettings = {};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		12F000000000000000000001 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (12F100000000000000000001, 12F100000000000000000002,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		12F000000000000000000002 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (12F100000000000000000003, 12F100000000000000000004,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 12D000000000000000000002;
+}
