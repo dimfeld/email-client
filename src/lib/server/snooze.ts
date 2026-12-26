@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { getDatabase, listAccounts } from './db';
+import { getDatabase, listAccounts, setThreadSnooze } from './db';
 import { applyGmailThreadAction } from './gmail-actions';
 import { GMAIL_BACKFILL_INTERVAL_MS } from './gmail-backfill';
 import { googleApiRequest, type GoogleAccount } from './google-api';
@@ -35,20 +35,7 @@ export async function snoozeThread(
     request
   );
   if (key && result.succeededIds.length) {
-    database
-      .prepare('DELETE FROM snoozes WHERE account_email = ? AND thread_key = ?')
-      .run(account.email, key);
-    database
-      .prepare(`INSERT INTO snoozes (account_email, thread_key, email_ids_json, wake_at, created_at)
-        VALUES (?, ?, ?, ?, ?)`)
-      .run(
-        account.email,
-        key,
-        JSON.stringify(result.succeededIds),
-        wakeAt,
-        new Date().toISOString()
-      );
-    publishStateChange('mail');
+    setThreadSnooze(database, account.email, key, result.succeededIds, wakeAt);
   }
   return result;
 }

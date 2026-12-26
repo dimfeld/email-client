@@ -19,6 +19,7 @@ enum Organizer: String, CaseIterable, Identifiable {
 enum Panel: Identifiable {
     case settings, drafts, changes
     case compose(OutgoingMail)
+    case snooze(ThreadSummary)
     case organizer(Organizer)
 
     var id: String {
@@ -27,6 +28,7 @@ enum Panel: Identifiable {
         case .drafts: "drafts"
         case .changes: "changes"
         case .compose(let mail): mail.id.uuidString
+        case .snooze(let row): "snooze" + row.id.storageKey
         case .organizer(let type): type.rawValue
         }
     }
@@ -55,13 +57,17 @@ final class MailNavigation {
         panel = .compose(OutgoingMail(account: sender))
     }
 
-    func perform(_ action: MailAction, on row: ThreadSummary, in box: Mailbox) {
+    func perform(_ action: MailAction, on row: ThreadSummary, in box: Mailbox, until: Date? = nil) {
+        if action == .snooze && until == nil {
+            panel = .snooze(row)
+            return
+        }
         if action == .delete {
             trash = row
             return
         }
         Task {
-            await box.change(action, thread: row.id)
+            await box.change(action, thread: row.id, until: until)
             if selected == row.id, search.isEmpty,
                 let updated = box.state.rows[row.id],
                 folder?.includes(updated, pinned: box.state.info.pinned) == false
@@ -169,6 +175,7 @@ struct MailWindow: View {
                 case .changes: PendingChangesView()
                 case .drafts: DraftsView()
                 case .compose(let mail): ComposerView(mail: mail)
+                case .snooze(let row): SnoozeView(row: row)
                 case .organizer(let kind): OrganizerView(kind: kind, account: nav.account)
                 }
             }

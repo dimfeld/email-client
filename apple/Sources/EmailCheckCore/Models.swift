@@ -100,6 +100,7 @@ struct MailThread: Codable, Identifiable, Sendable {
     let id: ThreadID
     let version: String
     var wakeAt: Int64?
+    var snoozedMessages: Set<String>?
     var messages: [Message]
 
     var summary: ThreadSummary? {

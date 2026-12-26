@@ -186,9 +186,9 @@ final class Mailbox {
         Task { await refresh() }
     }
 
-    func change(_ action: MailAction, thread id: ThreadID) async {
+    func change(_ action: MailAction, thread id: ThreadID, until: Date? = nil) async {
         do {
-            try await cache.enqueue(action, thread: id)
+            try await cache.enqueue(action, thread: id, until: until)
             await reload()
             scheduleRefresh()
         } catch { alert = error.localizedDescription }

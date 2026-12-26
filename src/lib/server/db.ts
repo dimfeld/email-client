@@ -2201,6 +2201,28 @@ export function getThreadEmails(
   return emails;
 }
 
+/** Only messages moved by a snooze should return when it ends. */
+export function setThreadSnooze(
+  database: DatabaseSync,
+  account: string,
+  key: string,
+  ids: number[],
+  wakeAt: number
+) {
+  withTransaction(database, 'mail', () => {
+    database
+      .prepare('DELETE FROM snoozes WHERE account_email = ? AND thread_key = ?')
+      .run(account, key);
+    if (ids.length) {
+      database
+        .prepare(
+          'INSERT INTO snoozes (account_email, thread_key, email_ids_json, wake_at, created_at) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run(account, key, JSON.stringify(ids), wakeAt, new Date().toISOString());
+    }
+  });
+}
+
 export function getThreadActionTargets(
   database: DatabaseSync,
   id: number,

@@ -12,7 +12,7 @@ import {
   saveDraft,
   undoQueuedDraft,
 } from '../composer';
-import { getEmailRowId, listAccounts } from '../db';
+import { getEmailRowId, listAccounts, setThreadSnooze } from '../db';
 import { queueGmailAccountWork } from '../gmail-account-queue';
 import { applyGmailMessageAction, labelChanges } from '../gmail-actions';
 import { googleApiRequest } from '../google-api';
@@ -30,12 +30,28 @@ export class ClientError extends Error {
 const identifier = z.string().min(1).max(1024);
 export const threadId = z.object({ account: identifier, key: identifier });
 export const operationId = z.string().uuid().toLowerCase();
-export const changeInput = z.object({
-  id: operationId,
-  thread: threadId,
-  messages: z.array(identifier).min(1).max(1000),
-  action: z.enum(['markRead', 'markUnread', 'star', 'unstar', 'archive', 'unarchive', 'delete']),
-});
+export const changeInput = z
+  .object({
+    id: operationId,
+    thread: threadId,
+    messages: z.array(identifier).min(1).max(1000),
+    action: z.enum([
+      'markRead',
+      'markUnread',
+      'star',
+      'unstar',
+      'archive',
+      'unarchive',
+      'delete',
+      'snooze',
+      'unsnooze',
+    ]),
+    wakeAt: z.number().int().positive().max(8640000000000000).optional(),
+  })
+  .refine(
+    (input) =>
+      (input.action === 'snooze' || input.action === 'unsnooze') === (input.wakeAt !== undefined)
+  );
 
 function connectedAccount(db: DatabaseSync, email: string) {
   const account = listAccounts(db).find((item) => item.email === email);
@@ -60,6 +76,43 @@ function receipt(db: DatabaseSync, command: { id: string }) {
   };
 }
 
+// A late request must not change a newer snooze set on another device. Store
+// each success so a partial failure still has a wake time and can be retried.
+async function changeSnooze(
+  db: DatabaseSync,
+  command: z.infer<typeof changeInput>,
+  account: ReturnType<typeof connectedAccount>,
+  targets: { id: number; gmailId: string; labels: string[] }[],
+  request: typeof googleApiRequest
+) {
+  const { thread, action, wakeAt } = command;
+  if (!wakeAt || (action === 'snooze' && wakeAt <= Date.now())) return;
+  const existing = db
+    .prepare(
+      'SELECT wake_at, email_ids_json FROM snoozes WHERE account_email = ? AND thread_key = ?'
+    )
+    .get(thread.account, thread.key);
+  if (existing && existing.wake_at !== wakeAt)
+    throw new ClientError(
+      409,
+      'The snooze time changed on another device. Review this conversation.'
+    );
+  const saved = new Set<number>(existing ? JSON.parse(String(existing.email_ids_json)) : []);
+  for (const target of targets) {
+    if (action === 'snooze') {
+      if (!target.labels.includes('INBOX')) continue;
+      await applyGmailMessageAction(db, account, target.gmailId, 'archive', request);
+      saved.add(target.id);
+    } else {
+      if (!saved.has(target.id)) continue;
+      if (!target.labels.includes('INBOX'))
+        await applyGmailMessageAction(db, account, target.gmailId, 'unarchive', request);
+      saved.delete(target.id);
+    }
+    setThreadSnooze(db, thread.account, thread.key, [...saved], wakeAt);
+  }
+}
+
 export function changeMail(
   db: DatabaseSync,
   command: z.infer<typeof changeInput>,
@@ -70,29 +123,39 @@ export function changeMail(
     const record = receipt(db, command);
     if (!record.complete) {
       const account = connectedAccount(db, thread.account);
-      const lookup = db.prepare(`SELECT gmail_id, deleted_at, labels_json FROM emails
+      const lookup = db.prepare(`SELECT id, deleted_at, labels_json FROM emails
         WHERE account_email = ? AND thread_key = ? AND gmail_id = ?`);
       // Resolve *all* targets before the first write. Never apply an old action
       // to a new arrival, a reused row ID, or the same Gmail ID in another account.
-      const targets = [...new Set(messages)].map((id) => {
+      const targets = [...new Set(messages)].flatMap((id) => {
         const row = lookup.get(thread.account, thread.key, id);
         if (!row) throw new ClientError(409, 'This thread changed. Review the pending action.');
-        return row;
+        return row.deleted_at != null
+          ? []
+          : [
+              {
+                id: Number(row.id),
+                gmailId: id,
+                labels: JSON.parse(String(row.labels_json)) as string[],
+              },
+            ];
       });
-      for (const row of targets) {
-        if (row.deleted_at != null) continue;
-        if (action !== 'delete') {
-          const labels: string[] = JSON.parse(String(row.labels_json));
-          const change = labelChanges[action];
-          // On partial failure the server has already saved each successful change.
-          if (
-            'addLabelIds' in change
-              ? labels.includes(change.addLabelIds[0])
-              : !labels.includes(change.removeLabelIds[0])
-          )
-            continue;
+      if (action === 'snooze' || action === 'unsnooze') {
+        await changeSnooze(db, command, account, targets, request);
+      } else {
+        for (const { labels, gmailId } of targets) {
+          if (action !== 'delete') {
+            const change = labelChanges[action];
+            // On partial failure the server has already saved each successful change.
+            if (
+              'addLabelIds' in change
+                ? labels.includes(change.addLabelIds[0])
+                : !labels.includes(change.removeLabelIds[0])
+            )
+              continue;
+          }
+          await applyGmailMessageAction(db, account, gmailId, action, request);
         }
-        await applyGmailMessageAction(db, account, String(row.gmail_id), action, request);
       }
       record.save();
     }

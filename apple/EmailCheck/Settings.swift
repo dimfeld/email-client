@@ -188,6 +188,9 @@ private struct PendingList: View {
                             Label(item.change.action.title, systemImage: item.change.action.symbol)
                                 .font(.headline)
                             Text(item.subject).lineLimit(2)
+                            if let time = item.change.wakeAt, item.change.action == .snooze {
+                                Text(Date(milliseconds: time).formatted()).font(.callout)
+                            }
                             Text(item.change.thread.account).foregroundStyle(.secondary)
                             if let error = item.error { Text(error).foregroundStyle(.orange) }
                             HStack {

@@ -205,3 +205,33 @@ import Testing
     let restored = try disk.open()
     #expect(await restored.state.drafts.first?.status == .draft)
 }
+
+@Test func snoozeAndCancellationRestoreOnlyTheirOriginalTargets() async throws {
+    let disk = TemporaryCache()
+    let cache = try disk.open()
+    var thread = makeThread()
+    thread.messages.append(makeThread("archived", labels: []).messages[0])
+    let id = thread.id
+    #expect(thread.change(.snooze, until: .distantPast) == nil)
+    #expect(thread.change(.unsnooze) == nil)
+    try await cache.accept([thread], requested: [id])
+    let date = Date.now.addingTimeInterval(3600)
+    try await cache.enqueue(.snooze, thread: id, until: date)
+    let offline = try disk.open()
+    #expect(await offline.state.list(account: nil, folder: .inbox).isEmpty)
+    #expect(await offline.state.list(account: nil, folder: .snoozed).first?.id == id)
+    let snoozed = try #require(try await offline.thread(id))
+    #expect(snoozed.snoozedMessages == [thread.messages[0].id])
+    #expect(snoozed.change(.snooze, until: date) == nil)
+    thread.messages.append(makeThread("late").messages[0])
+    try await offline.accept([thread], requested: [id])
+    #expect(await offline.state.rows[id]?.inbox == true)
+    try await offline.enqueue(.unsnooze, thread: id)
+    let pending = await offline.state.pending
+    #expect(pending.map(\.change.action) == [.snooze, .unsnooze])
+    #expect(pending[0].change.wakeAt == pending[1].change.wakeAt)
+    #expect(pending[1].change.messages == [thread.messages[0].id])
+    let cancelled = try #require(try await offline.thread(id))
+    #expect(cancelled.wakeAt == nil)
+    #expect(cancelled.messages.map(\.labels) == thread.messages.map(\.labels))
+}

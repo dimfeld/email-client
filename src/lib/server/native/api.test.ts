@@ -331,3 +331,63 @@ it('preserves uncertain delivery and does not silently retry Gmail', async () =>
   expect((await api('submit', { ...input, id: randomUUID(), to: 'bad-address' })).status).toBe(400);
   expect(db.prepare('SELECT count(*) AS n FROM email_drafts').get()!.n).toBe(1);
 });
+
+it('snoozes and restores only the selected inbox messages, even with a later reply', async () => {
+  const wakeAt = Date.now() + 300_000;
+  const command = {
+    id: randomUUID(),
+    thread: id,
+    action: 'snooze',
+    wakeAt,
+    messages: ['original', 'archived'],
+  };
+  upsertEmails(db, account, [
+    { id: 'late', threadId: 'thread', labels: ['INBOX'] },
+    { id: 'archived', threadId: 'thread', labels: [] },
+  ]);
+  expect((await api('change', { ...command, wakeAt: undefined })).status).toBe(400);
+  expect((await api('change', { ...command, action: 'archive' })).status).toBe(400);
+  const { thread } = await (await api('change', command)).json();
+  expect(thread.wakeAt).toBe(wakeAt);
+  expect(thread.snoozedMessages).toEqual(['original']);
+  expect((await api('change', command)).status).toBe(200);
+  expect(calls).toHaveLength(1);
+  const undo = { ...command, id: randomUUID(), action: 'unsnooze' };
+  expect((await api('change', { ...undo, wakeAt: wakeAt + 1 })).status).toBe(409);
+  expect(calls).toHaveLength(1);
+  const restored = await (await api('change', undo)).json();
+  expect(restored.thread.wakeAt).toBeNull();
+  expect(calls.map((url) => url.split('/').at(-2))).toEqual(['original', 'original']);
+  const inbox = readThreads(db, [id])[0].messages.filter((item) => item.labels.includes('INBOX'));
+  expect(inbox.map((item) => item.id).sort()).toEqual(['late', 'original']);
+  expect((await api('change', command)).status).toBe(200);
+  expect(calls).toHaveLength(2);
+  const expired = { ...command, id: randomUUID(), wakeAt: Date.now() - 1 };
+  expect((await api('change', expired)).status).toBe(200);
+  expect(calls).toHaveLength(2);
+  expect(readThreads(db, [id])[0].wakeAt).toBeNull();
+});
+
+it('keeps a wake time for every successful snooze after a partial provider failure', async () => {
+  const wakeAt = Date.now() + 300_000;
+  upsertEmails(db, account, [{ id: 'next', threadId: 'thread', labels: ['INBOX'] }]);
+  const command = {
+    id: randomUUID(),
+    thread: id,
+    action: 'snooze',
+    wakeAt,
+    messages: ['original', 'next'],
+  };
+  google = (async (_account, url) => {
+    calls.push(url);
+    if (calls.length === 2) throw new Error('network offline');
+    return {};
+  }) as typeof googleApiRequest;
+  expect((await api('change', command)).status).toBe(502);
+  const partial = readThreads(db, [id])[0];
+  expect(partial.wakeAt).toBe(wakeAt);
+  expect(partial.snoozedMessages).toEqual(['original']);
+  expect((await api('change', command)).status).toBe(200);
+  expect(calls.map((url) => url.split('/').at(-2))).toEqual(['original', 'next', 'next']);
+  expect(readThreads(db, [id])[0].snoozedMessages.sort()).toEqual(['next', 'original']);
+});

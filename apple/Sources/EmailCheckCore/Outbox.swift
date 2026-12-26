@@ -1,7 +1,7 @@
 import Foundation
 
 enum MailAction: String, Codable, Sendable {
-    case markRead, markUnread, star, unstar, archive, unarchive, delete
+    case markRead, markUnread, star, unstar, archive, unarchive, snooze, unsnooze, delete
 
     var title: String {
         switch self {
@@ -11,6 +11,8 @@ enum MailAction: String, Codable, Sendable {
         case .unstar: "Remove Star"
         case .archive: "Archive"
         case .unarchive: "Move to Inbox"
+        case .snooze: "Snooze"
+        case .unsnooze: "Cancel Snooze"
         case .delete: "Move to Trash"
         }
     }
@@ -21,6 +23,7 @@ struct MailChange: Identifiable, Codable, Sendable {
     let thread: ThreadID
     let messages: [String]
     let action: MailAction
+    let wakeAt: Int64?
 }
 
 struct PendingChange: Identifiable, Codable, Sendable {
@@ -33,18 +36,28 @@ struct PendingChange: Identifiable, Codable, Sendable {
 
 extension MailThread {
     // Freeze the Gmail IDs now. A reply that arrives while offline is a different message.
-    func change(_ action: MailAction) -> PendingChange? {
+    func change(_ action: MailAction, until: Date? = nil) -> PendingChange? {
         let targets: [Message]
+        var time: Int64?
         switch action {
         case .markRead: targets = messages.filter { $0.labels.contains("UNREAD") }
         case .markUnread, .star: targets = Array(messages.suffix(1))
         case .unstar: targets = messages.filter { $0.labels.contains("STARRED") }
         case .archive: targets = messages.filter { $0.labels.contains("INBOX") }
         case .unarchive: targets = Array(messages.filter { !$0.isSent }.suffix(1))
+        case .snooze:
+            guard let until, until > Date(), wakeAt == nil else { return nil }
+            time = Int64(until.timeIntervalSince1970 * 1000)
+            targets = messages.filter { $0.labels.contains("INBOX") }
+        case .unsnooze:
+            guard let wakeAt, let snoozedMessages else { return nil }
+            time = wakeAt
+            targets = messages.filter { snoozedMessages.contains($0.id) }
         case .delete: targets = messages
         }
         guard let subject = messages.last?.subject, !targets.isEmpty else { return nil }
-        let change = MailChange(id: UUID(), thread: id, messages: targets.map(\.id), action: action)
+        let change = MailChange(
+            id: UUID(), thread: id, messages: targets.map(\.id), action: action, wakeAt: time)
         return PendingChange(change: change, subject: subject)
     }
 
@@ -56,14 +69,21 @@ extension MailThread {
                 result.messages.removeAll { ids.contains($0.id) }
                 continue
             }
+            if item.change.action == .snooze {
+                result.wakeAt = item.change.wakeAt
+                result.snoozedMessages = ids
+            } else if item.change.action == .unsnooze {
+                result.wakeAt = nil
+                result.snoozedMessages = nil
+            }
             for index in result.messages.indices where ids.contains(result.messages[index].id) {
                 switch item.change.action {
                 case .markRead: result.messages[index].labels.remove("UNREAD")
                 case .markUnread: result.messages[index].labels.insert("UNREAD")
                 case .star: result.messages[index].labels.insert("STARRED")
                 case .unstar: result.messages[index].labels.remove("STARRED")
-                case .archive: result.messages[index].labels.remove("INBOX")
-                case .unarchive: result.messages[index].labels.insert("INBOX")
+                case .archive, .snooze: result.messages[index].labels.remove("INBOX")
+                case .unarchive, .unsnooze: result.messages[index].labels.insert("INBOX")
                 case .delete: break
                 }
             }

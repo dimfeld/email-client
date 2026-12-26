@@ -14,6 +14,7 @@ import { createNote } from '../src/lib/server/notes';
 import { createTodo } from '../src/lib/server/todos';
 import type { googleApiRequest } from '../src/lib/server/google-api';
 import { sendNextDraft } from '../src/lib/server/composer';
+import { wakeDueSnoozes } from '../src/lib/server/snooze';
 
 const db = createDatabase(':memory:');
 const account = 'alex@example.org';
@@ -235,6 +236,8 @@ const google = (async (_account, url) => {
   if (url.endsWith('/modify') || url.endsWith('/trash')) return {};
   throw new Error('The preview does not use Google.');
 }) as typeof googleApiRequest;
+
+setInterval(() => void wakeDueSnoozes(db, Date.now(), google), 5_000).unref();
 
 const server = Bun.serve({
   hostname: '127.0.0.1',

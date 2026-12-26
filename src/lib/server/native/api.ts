@@ -8,6 +8,7 @@ import { getDatabase, getEmailActionTarget } from '../db';
 import { SearchQueryError } from '../email-search';
 import { GoogleApiError, type googleApiRequest } from '../google-api';
 import { outboxWorker } from '../outbox';
+import { snoozeWorker } from '../snooze';
 import {
   changeInput,
   changeMail,
@@ -119,8 +120,15 @@ export async function handleNativeRequest(
           },
         });
       }
-      case 'change':
-        return json(await changeMail(db, changeInput.parse(data), deps.google));
+      case 'change': {
+        const command = changeInput.parse(data);
+        try {
+          return json(await changeMail(db, command, deps.google));
+        } finally {
+          // Only the app database uses the shared worker. Tests and the preview use their own database.
+          if (!deps.database && command.action === 'snooze') snoozeWorker().wake();
+        }
+      }
       case 'submit': {
         const delivery = await submitMail(db, submitInput.parse(data), deps.google);
         if (delivery.status === 'queued') {

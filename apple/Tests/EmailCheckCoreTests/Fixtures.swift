@@ -96,7 +96,9 @@ actor FixtureService: MailService {
             items.remove(at: index)
             return nil
         }
-        let updated = MailThread(id: thread.id, version: UUID().uuidString, messages: thread.messages)
+        let updated = MailThread(
+            id: thread.id, version: UUID().uuidString, wakeAt: thread.wakeAt,
+            snoozedMessages: thread.snoozedMessages, messages: thread.messages)
         items[index] = updated
         return updated
     }

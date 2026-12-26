@@ -27,6 +27,15 @@ struct Reader: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(row.id.account).font(.callout).foregroundStyle(.secondary)
                         }
+                        if let wake = row.wakeDate {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(
+                                    "Snoozed until \(wake.formatted(date: .abbreviated, time: .shortened))",
+                                    systemImage: "clock")
+                                ChangeButton(action: .unsnooze, row: row).buttonStyle(.borderless)
+                            }
+                            .font(.callout)
+                        }
                         if thread.messages.count > 1 {
                             let count = thread.messages.count - 1
                             Button {

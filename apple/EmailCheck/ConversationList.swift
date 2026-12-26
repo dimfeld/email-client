@@ -71,6 +71,10 @@ struct ConversationList: View {
                     if row.inbox {
                         ChangeButton(action: .archive, row: row).tint(.blue)
                     }
+                    if row.wakeDate != nil || row.inbox {
+                        ChangeButton(action: row.wakeDate == nil ? .snooze : .unsnooze, row: row).tint(
+                            .indigo)
+                    }
                 }
             }
             if !filtering && moreMail && box.state.info.lastSync != nil {
@@ -320,6 +324,8 @@ extension MailAction {
         switch self {
         case .archive: "archivebox"
         case .unarchive: "tray.and.arrow.down"
+        case .snooze: "clock"
+        case .unsnooze: "clock.arrow.circlepath"
         case .markRead: "envelope.open"
         case .markUnread: "envelope.badge"
         case .star: "star"
@@ -365,6 +371,9 @@ struct ConversationActions: View {
         }
         if row.inbox || row.canReturnToInbox {
             ChangeButton(action: row.inbox ? .archive : .unarchive, row: row)
+        }
+        if row.wakeDate != nil || row.inbox {
+            ChangeButton(action: row.wakeDate == nil ? .snooze : .unsnooze, row: row)
         }
         Divider()
         ChangeButton(action: .delete, row: row)

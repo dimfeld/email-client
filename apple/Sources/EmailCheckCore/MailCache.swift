@@ -232,9 +232,9 @@ actor MailCache {
         }
     }
 
-    func enqueue(_ action: MailAction, thread id: ThreadID) throws {
+    func enqueue(_ action: MailAction, thread id: ThreadID, until: Date? = nil) throws {
         guard let raw = try original(id) else { throw MailError.missingThread }
-        guard let item = raw.applying(state.pending).change(action) else { return }
+        guard let item = raw.applying(state.pending).change(action, until: until) else { return }
         try update { next in
             next.pending.append(item)
             try db.save(next.pending, for: "pending")

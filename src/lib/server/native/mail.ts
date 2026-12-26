@@ -36,7 +36,8 @@ export function snapshot<T>(db: DatabaseSync, read: () => T): T {
 }
 
 function threadLookup(db: DatabaseSync) {
-  const statement = db.prepare(`SELECT t.latest_email_id, t.native_revision, s.wake_at
+  const statement =
+    db.prepare(`SELECT t.latest_email_id, t.native_revision, s.wake_at, s.email_ids_json
     FROM threads t LEFT JOIN snoozes s ON s.account_email = t.account_email
       AND s.thread_key = t.thread_key
     WHERE t.account_email = ? AND t.thread_key = ?`);
@@ -48,6 +49,7 @@ function threadLookup(db: DatabaseSync) {
       id,
       wakeAt,
       latest: Number(row.latest_email_id),
+      snoozed: row.email_ids_json,
       version: String(row.native_revision) + '/' + (wakeAt ?? ''),
     };
   };
@@ -175,10 +177,19 @@ export function readThreads(db: DatabaseSync, ids: ThreadID[]) {
   return ids.flatMap((id) => {
     const row = lookup(id);
     if (!row) return [];
-    const messages = getThreadEmails(db, row.latest, id.account).map((email) =>
-      nativeMessage(email, accounts)
-    );
-    return [{ id, version: row.version, wakeAt: row.wakeAt, messages }];
+    const emails = getThreadEmails(db, row.latest, id.account);
+    const snoozed = new Set<number>(row.snoozed ? JSON.parse(String(row.snoozed)) : []);
+    return [
+      {
+        id,
+        version: row.version,
+        wakeAt: row.wakeAt,
+        snoozedMessages: emails
+          .filter((email) => snoozed.has(email.id))
+          .map((email) => email.gmailId),
+        messages: emails.map((email) => nativeMessage(email, accounts)),
+      },
+    ];
   });
 }
 
