@@ -10,6 +10,7 @@ struct ConversationList: View {
     @State private var hasMore = true
     @State private var searching = false
     @State private var issue: String?
+    @FocusState private var searchFocused: Bool
 
     private var folder: MailFolder { nav.folder ?? .inbox }
     private var query: ListQuery { ListQuery(account: nav.account, folder: folder, search: nav.search) }
@@ -98,13 +99,25 @@ struct ConversationList: View {
             .searchable(
                 text: $nav.search, placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "Search mail")
-        #else
-            .searchable(text: $nav.search, placement: .toolbar, prompt: "Search mail")
         #endif
         .refreshable { await box.refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) { SyncBar() }
         .toolbar {
+            #if os(macOS)
+                ToolbarItem(placement: .automatic) {
+                    HStack {
+                        Image(systemName: "magnifyingglass")
+                        TextField("Search mail", text: $nav.search)
+                            .focused($searchFocused)
+                    }
+                    .frame(minWidth: 160, idealWidth: 220)
+                }
+            #endif
             ToolbarItemGroup(placement: .primaryAction) {
+                #if os(macOS)
+                    Button("Search", systemImage: "magnifyingglass") { searchFocused = true }
+                        .keyboardShortcut("f", modifiers: .command)
+                #endif
                 #if os(iOS)
                     if box.state.info.accounts.count > 1 {
                         AccountMenu().labelStyle(.iconOnly)

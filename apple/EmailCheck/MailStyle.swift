@@ -135,7 +135,17 @@ struct FilterBar: View {
     var body: some View {
         if typeSize.isAccessibilitySize {
             Menu {
-                picker
+                ForEach(available, id: \.self) { item in
+                    Button {
+                        filter = item
+                    } label: {
+                        if filter == item {
+                            Label(item.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(item.rawValue)
+                        }
+                    }
+                }
             } label: {
                 Label("Filter · \(filter.rawValue)", systemImage: "line.3.horizontal.decrease.circle")
                     .mailTapTarget()

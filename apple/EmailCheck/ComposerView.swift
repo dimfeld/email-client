@@ -182,9 +182,15 @@ struct ComposerView: View {
                     Text("From").foregroundStyle(.secondary).fixedSize()
                 }
                 Menu {
-                    Picker("From", selection: $mail.account) {
-                        ForEach(box.state.info.accounts) { account in
-                            Text(account.email).tag(account.email)
+                    ForEach(box.state.info.accounts) { account in
+                        Button {
+                            mail.account = account.email
+                        } label: {
+                            if mail.account == account.email {
+                                Label(account.email, systemImage: "checkmark")
+                            } else {
+                                Text(account.email)
+                            }
                         }
                     }
                 } label: {

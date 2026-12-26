@@ -55,6 +55,7 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 | Keys                        | Action                                         |
 | --------------------------- | ---------------------------------------------- |
 | C                           | Compose                                        |
+| Command-F                   | Search mail                                    |
 | R / A / F                   | Reply / reply all / forward the latest message |
 | J / K                       | Select the next / previous conversation        |
 | E                           | Archive                                        |
