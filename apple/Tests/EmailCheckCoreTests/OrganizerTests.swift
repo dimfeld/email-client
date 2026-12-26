@@ -172,6 +172,23 @@ private func appointment(
     #expect(MarkdownEdit.make(.link("file:///test"), in: input, selection: selected) == nil)
 }
 
+@Test func codeBlocksWrapWholeLinesAndToggleOff() throws {
+    let input = "Intro\nlet a = 1\nlet b = 2\nSummary"
+    let start = (input as NSString).range(of: "a =").location
+    for length in [0, 3, 16] {
+        let selection = NSRange(location: start, length: length)
+        let edit = try #require(MarkdownEdit.make(.code, in: input, selection: selection))
+        let block = length == 16 ? "let a = 1\nlet b = 2" : "let a = 1"
+        #expect(edit.replacement == "```\n\(block)\n```")
+        let output = (input as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        #expect((output as NSString).substring(with: edit.selection) == block)
+        let clear = try #require(MarkdownEdit.make(.code, in: output, selection: edit.selection))
+        #expect((output as NSString).replacingCharacters(in: clear.range, with: clear.replacement) == input)
+    }
+    let empty = try #require(MarkdownEdit.make(.code, in: "", selection: NSRange(location: 0, length: 0)))
+    #expect(empty.replacement == "```\ncode\n```")
+}
+
 @Test func toDoEditorKeepsIndependentChanges() throws {
     let item = Todo(id: 2, title: "Original", description: "Description", categoryId: 3, createdAt: "test")
     var edited = item

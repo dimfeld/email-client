@@ -10,53 +10,54 @@ struct MarkdownEdit: Equatable {
         case bold, italic, underline, code, quote, bullet, ordered
         case heading(Int)
         case link(String)
-        case insert(String)
     }
 
     static func make(_ style: Style, in text: String, selection: NSRange) -> MarkdownEdit? {
         let original = text as NSString
         guard Range(selection, in: text) != nil else { return nil }
-        let selected = original.substring(with: selection)
-        func surround(_ prefix: String, _ suffix: String, placeholder: String = "text") -> MarkdownEdit {
-            let left = selection.location - prefix.utf16.count
-            let right = NSMaxRange(selection)
+        func selectedLines() -> NSRange {
+            var lines = original.lineRange(for: selection)
+            while lines.length > 0 && [10, 13].contains(original.character(at: NSMaxRange(lines) - 1)) {
+                lines.length -= 1
+            }
+            return lines
+        }
+        func surround(_ range: NSRange, _ prefix: String, _ suffix: String, placeholder: String = "text")
+            -> MarkdownEdit
+        {
+            let selected = original.substring(with: range)
+            let left = range.location - prefix.utf16.count
+            let right = NSMaxRange(range)
             if left >= 0, right + suffix.utf16.count <= original.length,
                 original.substring(with: NSRange(location: left, length: prefix.utf16.count)) == prefix,
                 original.substring(with: NSRange(location: right, length: suffix.utf16.count)) == suffix
             {
                 return MarkdownEdit(
                     range: NSRange(location: left, length: right - left + suffix.utf16.count),
-                    replacement: selected, selection: NSRange(location: left, length: selection.length))
+                    replacement: selected, selection: NSRange(location: left, length: range.length))
             }
             let inner = selected.isEmpty ? placeholder : selected
             return MarkdownEdit(
-                range: selection, replacement: prefix + inner + suffix,
+                range: range, replacement: prefix + inner + suffix,
                 selection: NSRange(
-                    location: selection.location + prefix.utf16.count, length: inner.utf16.count))
+                    location: range.location + prefix.utf16.count, length: inner.utf16.count))
         }
 
         switch style {
-        case .bold: return surround("**", "**")
-        case .italic: return surround("_", "_")
-        case .underline: return surround("++", "++")
+        case .bold: return surround(selection, "**", "**")
+        case .italic: return surround(selection, "_", "_")
+        case .underline: return surround(selection, "++", "++")
         case .code:
             let fence = String(repeating: "\u{60}", count: 3)
-            return surround(fence + "\n", "\n" + fence, placeholder: "code")
+            return surround(selectedLines(), fence + "\n", "\n" + fence, placeholder: "code")
         case .link(let address):
             guard let url = URL(string: address),
                 ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "")
             else { return nil }
             let escaped = url.absoluteString.replacingOccurrences(of: ")", with: "%29")
-            return surround("[", "](" + escaped + ")", placeholder: address)
-        case .insert(let value):
-            return MarkdownEdit(
-                range: selection, replacement: value,
-                selection: NSRange(location: selection.location + value.utf16.count, length: 0))
+            return surround(selection, "[", "](" + escaped + ")", placeholder: address)
         case .heading, .quote, .bullet, .ordered:
-            var lines = original.lineRange(for: selection)
-            while lines.length > 0 && [10, 13].contains(original.character(at: NSMaxRange(lines) - 1)) {
-                lines.length -= 1
-            }
+            let lines = selectedLines()
             let input = original.substring(with: lines).components(separatedBy: "\n")
             let prefixes = input.indices.map { index -> String in
                 switch style {
