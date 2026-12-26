@@ -92,15 +92,6 @@ struct ConversationList: View {
                 nav.selected = nil
             }
         }
-        #if os(macOS)
-            .onKeyPress("j") { move(1) }
-            .onKeyPress("k") { move(-1) }
-            .onKeyPress("e") { perform(.archive) }
-            .onKeyPress("s") {
-                guard let id = nav.selected, let row = box.state.rows[id] else { return .ignored }
-                return perform(row.starred ? .unstar : .star)
-            }
-        #endif
         .navigationTitle(folder.title(in: box.state.info))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -195,23 +186,6 @@ struct ConversationList: View {
                 description: Text("There is no saved mail in this view."))
         }
     }
-
-    #if os(macOS)
-        private func move(_ step: Int) -> KeyPress.Result {
-            if let next = nav.neighbor(step) {
-                nav.selected = next
-            } else if nav.selected == nil {
-                nav.selected = nav.order.first
-            }
-            return .handled
-        }
-
-        private func perform(_ action: MailAction) -> KeyPress.Result {
-            guard let id = nav.selected, let row = box.state.rows[id] else { return .ignored }
-            nav.perform(action, on: row, in: box)
-            return .handled
-        }
-    #endif
 
     private func fetchMore() {
         let original = query

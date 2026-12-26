@@ -58,16 +58,13 @@ struct AccountMenu: View {
                     Text("All Accounts")
                 }
             }
-            ForEach(box.state.info.accounts) { item in
-                Button {
-                    nav.account = item.email
-                } label: {
-                    let title = item.name == item.email ? item.email : "\(item.name) · \(item.email)"
-                    if nav.account == item.email {
-                        Label(title, systemImage: "checkmark")
-                    } else {
-                        Text(title)
-                    }
+            .keyboardShortcut("0", modifiers: .control)
+            ForEach(Array(box.state.info.accounts.enumerated()), id: \.element.id) { index, item in
+                if index < 9 {
+                    accountButton(item)
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .control)
+                } else {
+                    accountButton(item)
                 }
             }
         } label: {
@@ -80,6 +77,19 @@ struct AccountMenu: View {
         .accessibilityLabel("Account")
         .accessibilityValue(account?.email ?? "All Accounts")
         .menuStyle(.borderlessButton)
+    }
+
+    private func accountButton(_ item: Account) -> some View {
+        Button {
+            nav.account = item.email
+        } label: {
+            let title = item.name == item.email ? item.email : "\(item.name) · \(item.email)"
+            if nav.account == item.email {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
 }
 

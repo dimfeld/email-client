@@ -48,7 +48,22 @@ To rotate the token, change it on the server and restart the server. In each app
 - The reader shows text and links. It does not load remote images. Earlier messages and quoted text can be expanded. The organizer provides read-only copies of contacts, notes, to-dos and calendar events. The calendar window starts 14 days before the server's UTC date and includes the next 60 days.
 - The app refreshes while active, when you return to it and when a connection returns. **Work Offline** stops new sync requests and stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**. Allow the app to finish syncing before you close it.
 
-On Mac, use **J** and **K** in the conversation list to move, **S** to star or unstar, and **E** to archive. Use **Command-N** to compose. On iPhone and iPad, swipe a row for common actions. The conversation menu includes pinning and snooze controls.
+With a hardware keyboard, use these shortcuts in the mail view. Text fields keep their usual keys.
+
+| Keys                        | Action                                         |
+| --------------------------- | ---------------------------------------------- |
+| C                           | Compose                                        |
+| R / A / F                   | Reply / reply all / forward the latest message |
+| J / K                       | Select the next / previous conversation        |
+| E                           | Archive                                        |
+| S                           | Add or remove a star                           |
+| U                           | Mark as read or unread                         |
+| Z                           | Snooze or cancel snooze                        |
+| Delete / Backspace          | Move to Trash after confirmation               |
+| Control-0                   | Show all accounts                              |
+| Control-1 through Control-9 | Select an account in menu order                |
+
+Command-N also opens the composer. On iPhone and iPad, swipe a row for common actions. The conversation menu includes pinning and snooze controls.
 
 ## Changes and delivery
 

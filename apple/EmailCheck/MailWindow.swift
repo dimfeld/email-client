@@ -139,6 +139,38 @@ struct MailWindow: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onKeyPress(phases: .down) { press in
+            guard press.modifiers.isEmpty, navigation.panel == nil, navigation.trash == nil,
+                box.alert == nil
+            else { return .ignored }
+            if press.key == .delete || press.key == .deleteForward {
+                return shortcutAction(.delete)
+            }
+            switch press.characters {
+            case "c":
+                guard !box.state.info.accounts.isEmpty else { return .ignored }
+                navigation.compose(in: box)
+            case "j": moveSelection(1)
+            case "k": moveSelection(-1)
+            case "r": return shortcutReply(.reply)
+            case "a": return shortcutReply(.replyAll)
+            case "f": return shortcutReply(.forward)
+            case "e":
+                guard let row = selectedRow, row.inbox else { return .ignored }
+                return shortcutAction(.archive)
+            case "s":
+                guard let row = selectedRow else { return .ignored }
+                return shortcutAction(row.starred ? .unstar : .star)
+            case "u":
+                guard let row = selectedRow else { return .ignored }
+                return shortcutAction(row.unread ? .markRead : .markUnread)
+            case "z":
+                guard let row = selectedRow, row.inbox || row.wakeDate != nil else { return .ignored }
+                return shortcutAction(row.wakeDate == nil ? .snooze : .unsnooze)
+            default: return .ignored
+            }
+            return .handled
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }) {
                 SendBanner(draft: draft)
@@ -195,6 +227,40 @@ struct MailWindow: View {
             Text(box.alert ?? "")
         }
         .environment(navigation)
+    }
+
+    private var selectedRow: ThreadSummary? {
+        guard let id = navigation.selected else { return nil }
+        return box.state.rows[id]
+    }
+
+    private func moveSelection(_ step: Int) {
+        if let next = navigation.neighbor(step) {
+            navigation.selected = next
+        } else if navigation.selected == nil {
+            navigation.selected = navigation.order.first
+        }
+    }
+
+    private func shortcutAction(_ action: MailAction) -> KeyPress.Result {
+        guard let row = selectedRow else { return .ignored }
+        navigation.perform(action, on: row, in: box)
+        return .handled
+    }
+
+    private func shortcutReply(_ mode: ComposeMode) -> KeyPress.Result {
+        guard let id = navigation.selected else { return .ignored }
+        Task {
+            do {
+                guard let thread = try await box.cache.thread(id), let message = thread.messages.last,
+                    navigation.selected == id, navigation.panel == nil, navigation.trash == nil
+                else { return }
+                navigation.panel = .compose(OutgoingMail(account: id.account, message: message, mode: mode))
+            } catch {
+                box.alert = error.localizedDescription
+            }
+        }
+        return .handled
     }
 }
 
