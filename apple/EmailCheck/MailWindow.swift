@@ -34,6 +34,10 @@ enum Panel: Identifiable {
     }
 }
 
+enum MailPane: Hashable {
+    case list, detail
+}
+
 @MainActor @Observable
 final class MailNavigation {
     var account: String?
@@ -63,10 +67,14 @@ final class MailNavigation {
             return
         }
         if action == .delete || action == .archive {
+            let wasSelected = selected == row.id
+            let destination = wasSelected ? (neighbor(1) ?? neighbor(-1)) : nil
+            if wasSelected { selected = destination }
             Task {
                 if let item = await box.undoableChange(action, thread: row.id) {
                     undoableChange = item
-                    if selected == row.id { selected = nil }
+                } else if wasSelected && selected == destination {
+                    selected = row.id
                 }
             }
             return
@@ -120,6 +128,7 @@ struct MailWindow: View {
     @State private var navigation = MailNavigation()
     @State private var compactColumn = NavigationSplitViewColumn.content
     @State private var columns = NavigationSplitViewVisibility.all
+    @FocusState private var focusedPane: MailPane?
 
     var body: some View {
         @Bindable var nav = navigation
@@ -129,6 +138,12 @@ struct MailWindow: View {
         } content: {
             ScrollViewReader { reader in
                 ConversationList()
+                    .focused($focusedPane, equals: .list)
+                    .onKeyPress(.rightArrow) {
+                        guard navigation.selected != nil else { return .ignored }
+                        focusedPane = .detail
+                        return .handled
+                    }
                     .onChange(of: navigation.selected) { _, id in
                         if let id { reader.scrollTo(id) }
                     }
@@ -136,7 +151,7 @@ struct MailWindow: View {
             .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
         } detail: {
             if let id = navigation.selected, let row = box.state.rows[id] {
-                Reader(row: row).id(id)
+                Reader(row: row, focusedPane: $focusedPane).id(id)
             } else {
                 ContentUnavailableView(
                     "Select a Conversation", systemImage: "envelope.open",

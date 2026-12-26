@@ -3,6 +3,7 @@ import SwiftUI
 
 struct Reader: View {
     let row: ThreadSummary
+    var focusedPane: FocusState<MailPane?>.Binding
     @Environment(Mailbox.self) private var box
     @Environment(MailNavigation.self) private var nav
     @State private var thread: MailThread?
@@ -71,6 +72,12 @@ struct Reader: View {
                     .frame(maxWidth: 760, alignment: .leading)
                     .padding(20)
                     .frame(maxWidth: .infinity)
+                }
+                .focusable()
+                .focused(focusedPane, equals: .detail)
+                .onKeyPress(.leftArrow) {
+                    focusedPane.wrappedValue = .list
+                    return .handled
                 }
                 .toolbar { ReaderToolbar(row: row, latest: latest) }
             } else if let issue {
