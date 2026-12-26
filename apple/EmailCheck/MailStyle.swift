@@ -47,14 +47,27 @@ struct AccountMenu: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        @Bindable var nav = nav
         let account = box.state.info.accounts.first(where: { $0.email == nav.account })
         Menu {
-            Picker("Account", selection: $nav.account) {
-                Text("All Accounts").tag(String?.none)
-                ForEach(box.state.info.accounts) { item in
-                    Text(item.name == item.email ? item.email : "\(item.name) · \(item.email)").tag(
-                        Optional(item.email))
+            Button {
+                nav.account = nil
+            } label: {
+                if nav.account == nil {
+                    Label("All Accounts", systemImage: "checkmark")
+                } else {
+                    Text("All Accounts")
+                }
+            }
+            ForEach(box.state.info.accounts) { item in
+                Button {
+                    nav.account = item.email
+                } label: {
+                    let title = item.name == item.email ? item.email : "\(item.name) · \(item.email)"
+                    if nav.account == item.email {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(title)
+                    }
                 }
             }
         } label: {
