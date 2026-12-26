@@ -38,7 +38,7 @@ enum Panel: Identifiable {
 }
 
 enum MailPane: Hashable {
-    case list, detail
+    case search, list, detail
 }
 
 @MainActor @Observable
@@ -117,7 +117,6 @@ final class MailNavigation {
     var panel: Panel?
     var undoableChange: PendingChange?
     var search = ""
-    var searchFocused = false
 
     func compose(in box: Mailbox) {
         let available = box.state.info.accounts
@@ -212,11 +211,10 @@ struct MailWindow: View {
                     .navigationSplitViewColumnWidth(min: 285, ideal: 335, max: 480)
             } else {
                 ScrollViewReader { reader in
-                    ConversationList()
-                        .focused($focusedPane, equals: .list)
+                    ConversationList(focusedPane: $focusedPane)
                         #if os(iOS)
                             .onKeyPress(.rightArrow) {
-                                guard !navigation.searchFocused, navigation.selected != nil else {
+                                guard focusedPane == .list, navigation.selected != nil else {
                                     return .ignored
                                 }
                                 focusedPane = .detail
@@ -254,7 +252,7 @@ struct MailWindow: View {
             }
         #endif
         .onKeyPress(phases: .down) { press in
-            guard navigation.folder != nil, !navigation.searchFocused, press.modifiers.isEmpty,
+            guard navigation.folder != nil, focusedPane != .search, press.modifiers.isEmpty,
                 navigation.panel == nil,
                 box.alert == nil
             else { return .ignored }
@@ -339,7 +337,7 @@ struct MailWindow: View {
     private func moveSelection(_ step: Int) {
         if let next = navigation.neighbor(step) {
             navigation.selected = next
-        } else if navigation.selected == nil {
+        } else if navigation.selected.map({ navigation.order.contains($0) }) != true {
             navigation.selected = navigation.order.first
         }
     }

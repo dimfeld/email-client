@@ -1,10 +1,11 @@
 import SwiftUI
 
 struct MailSearch<Content: View>: View {
+    let focusedPane: FocusState<MailPane?>.Binding
     @ViewBuilder let content: (Bool) -> Content
     @Environment(Mailbox.self) private var box
     @Environment(MailNavigation.self) private var nav
-    @FocusState private var focused: Bool
+    private var focused: Bool { focusedPane.wrappedValue == .search }
     @State private var suggestions: [SearchSuggestion] = []
     @State private var source: SearchSuggestionSource?
     @State private var selection = SearchSelection()
@@ -44,7 +45,9 @@ struct MailSearch<Content: View>: View {
             Divider()
             content(showing)
                 .scrollDismissesKeyboard(.immediately)
-                .simultaneousGesture(TapGesture().onEnded { focused = false })
+                .onChange(of: nav.selected) {
+                    if focused { focusedPane.wrappedValue = nil }
+                }
                 .overlay(alignment: .top) {
                     if showing {
                         SuggestionList(items: suggestions, active: selection.id, choose: choose)
@@ -53,7 +56,6 @@ struct MailSearch<Content: View>: View {
                 }
         }
         .onChange(of: focused) {
-            nav.searchFocused = focused
             dismissed = false
             selection = SearchSelection()
         }
@@ -67,8 +69,9 @@ struct MailSearch<Content: View>: View {
             let matches = await source.suggestions(for: nav.search)
             if !Task.isCancelled { suggestions = matches }
         }
-        .onChange(of: nav.destination) { focused = false }
-        .onDisappear { nav.searchFocused = false }
+        .onChange(of: nav.destination) {
+            if focused { focusedPane.wrappedValue = nil }
+        }
         .task(id: scope) {
             source = nil
             suggestions = []
@@ -92,7 +95,7 @@ struct MailSearch<Content: View>: View {
         return HStack(spacing: 7) {
             Button("Search Mail", systemImage: "magnifyingglass") {
                 dismissed = false
-                focused = true
+                focusedPane.wrappedValue = .search
             }
             .keyboardShortcut("f", modifiers: .command)
             .foregroundStyle(focused ? Color.accentColor : Color.secondary)
@@ -100,7 +103,7 @@ struct MailSearch<Content: View>: View {
                 .accessibilityIdentifier("mailSearch")
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
-                .focused($focused)
+                .focused(focusedPane, equals: .search)
                 .submitLabel(.search)
                 .onSubmit { submit() }
                 #if os(iOS)
@@ -126,7 +129,7 @@ struct MailSearch<Content: View>: View {
             if !nav.search.isEmpty {
                 Button("Clear Search", systemImage: "xmark.circle.fill") {
                     nav.search = ""
-                    focused = true
+                    focusedPane.wrappedValue = .search
                 }
                 .foregroundStyle(.secondary)
             }
@@ -145,7 +148,7 @@ struct MailSearch<Content: View>: View {
 
     private func choose(_ suggestion: SearchSuggestion) {
         nav.search = suggestion.query
-        focused = true
+        focusedPane.wrappedValue = .search
     }
 
     private func move(_ direction: Int) -> KeyPress.Result {
@@ -158,7 +161,8 @@ struct MailSearch<Content: View>: View {
         if showing, let item = suggestions.first(where: { $0.id == selection.id }) {
             choose(item)
         } else {
-            focused = false
+            if let id = nav.selected, !nav.order.contains(id) { nav.selected = nil }
+            focusedPane.wrappedValue = .list
         }
     }
 
@@ -168,7 +172,7 @@ struct MailSearch<Content: View>: View {
 
     private func cancel() {
         nav.search = ""
-        focused = false
+        focusedPane.wrappedValue = .list
     }
 }
 

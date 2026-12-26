@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ConversationList: View {
+    let focusedPane: FocusState<MailPane?>.Binding
     @Environment(MailNavigation.self) private var nav
     @Environment(Mailbox.self) private var box
     @State private var filter = QuickFilter.all
@@ -35,7 +36,7 @@ struct ConversationList: View {
         let rows = results.filter {
             filtering || filter.includes($0) || (filter == .unread && $0.id == nav.selected)
         }
-        MailSearch { showingSuggestions in
+        MailSearch(focusedPane: focusedPane) { showingSuggestions in
             List(selection: $nav.selected) {
                 if !filtering {
                     FilterBar(filter: $filter, folder: folder)
@@ -94,9 +95,11 @@ struct ConversationList: View {
                 }
             }
             .listStyle(.plain)
+            .focused(focusedPane, equals: .list)
             #if os(macOS)
                 .onDeleteCommand {
-                    guard !nav.searchFocused, nav.panel == nil, box.alert == nil, let id = nav.selected,
+                    guard focusedPane.wrappedValue != .search, nav.panel == nil, box.alert == nil,
+                        let id = nav.selected,
                         let row = box.state.rows[id]
                     else { return }
                     nav.perform(.delete, on: row, in: box)
