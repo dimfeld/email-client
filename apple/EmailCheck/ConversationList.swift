@@ -5,6 +5,8 @@ struct ConversationList: View {
     @Environment(Mailbox.self) private var box
     @State private var filter = QuickFilter.all
     @State private var matches: [ThreadID] = []
+    @State private var organizerMatches = OrganizerMatches()
+    @State private var showOrganizer = true
     @State private var remote: [ThreadID] = []
     @State private var offset = 0
     @State private var hasMore = true
@@ -40,6 +42,9 @@ struct ConversationList: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             } else {
+                if let library = box.state.library, organizerMatches != OrganizerMatches() {
+                    organizerSection(library)
+                }
                 Section {
                     if moreMail {
                         Button(
@@ -148,6 +153,7 @@ struct ConversationList: View {
             offset = 0
             issue = nil
             matches = []
+            organizerMatches = OrganizerMatches()
             remote = []
         }
         .task(id: SearchTask(query: query, revision: box.state.revision)) {
@@ -159,12 +165,61 @@ struct ConversationList: View {
             do {
                 try await Task.sleep(for: .milliseconds(180))
                 let results = try await box.cache.search(query.search, account: query.account)
+                let organizer = try await box.cache.searchOrganizer(query.search)
                 try Task.checkCancellation()
                 matches = results.map(\.id)
+                organizerMatches = organizer
+                issue = nil
             } catch {
                 if !Task.isCancelled { issue = error.localizedDescription }
             }
             if !Task.isCancelled { searching = false }
+        }
+    }
+
+    private func organizerSection(_ library: Library) -> some View {
+        let notes = Dictionary(uniqueKeysWithValues: library.notes.map { ($0.id, $0) })
+        let todos = Dictionary(uniqueKeysWithValues: library.todos.map { ($0.id, $0) })
+        let count = organizerMatches.notes.count + organizerMatches.todos.count
+        return Section {
+            Button {
+                showOrganizer.toggle()
+            } label: {
+                Label(
+                    "Notes and To-dos (\(count))",
+                    systemImage: showOrganizer ? "chevron.down" : "chevron.right"
+                )
+                .font(.headline)
+            }.buttonStyle(.plain)
+            if showOrganizer {
+                ForEach(organizerMatches.todos, id: \.self) { id in
+                    if let todo = todos[id] {
+                        Button {
+                            nav.open(todo)
+                        } label: {
+                            Label {
+                                TodoRow(
+                                    todo: todo, at: .now, categories: library.categories, showCategory: true)
+                            } icon: {
+                                Image(systemName: "checklist")
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+                ForEach(organizerMatches.notes, id: \.self) { id in
+                    if let note = notes[id] {
+                        Button {
+                            nav.open(note)
+                        } label: {
+                            Label {
+                                NoteRow(note: note, categories: library.categories)
+                            } icon: {
+                                Image(systemName: "note.text")
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
         }
     }
 

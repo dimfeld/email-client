@@ -13,19 +13,39 @@ enum OrganizerIndex {
         CREATE VIRTUAL TABLE temp.todo_search USING fts5(title, description);
         """
 
-    static func replace(_ library: Library?, in db: Database) throws {
-        try db.run("DELETE FROM note_search")
-        try db.run("DELETE FROM todo_search")
-        guard let library else { return }
+    // Autosaves and calendar updates must not rewrite every indexed document.
+    static func update(from previous: Library?, to library: Library?, in db: Database) throws {
+        guard let library else {
+            try db.run("DELETE FROM note_search")
+            try db.run("DELETE FROM todo_search")
+            return
+        }
+        var notes = Dictionary(uniqueKeysWithValues: (previous?.notes ?? []).map { ($0.id, $0) })
         for note in library.notes {
+            if let old = notes.removeValue(forKey: note.id), old.title == note.title && old.body == note.body
+            {
+                continue
+            }
             try db.run(
-                "INSERT INTO note_search(rowid, title, body) VALUES(?, ?, ?)",
+                "INSERT OR REPLACE INTO note_search(rowid, title, body) VALUES(?, ?, ?)",
                 [.number(Int64(note.id)), .text(note.title), .text(note.body)])
         }
+        for id in notes.keys {
+            try db.run("DELETE FROM note_search WHERE rowid = ?", [.number(Int64(id))])
+        }
+        var todos = Dictionary(uniqueKeysWithValues: (previous?.todos ?? []).map { ($0.id, $0) })
         for todo in library.todos {
+            if let old = todos.removeValue(forKey: todo.id),
+                old.title == todo.title && old.description == todo.description
+            {
+                continue
+            }
             try db.run(
-                "INSERT INTO todo_search(rowid, title, description) VALUES(?, ?, ?)",
+                "INSERT OR REPLACE INTO todo_search(rowid, title, description) VALUES(?, ?, ?)",
                 [.number(Int64(todo.id)), .text(todo.title), .text(todo.description)])
+        }
+        for id in todos.keys {
+            try db.run("DELETE FROM todo_search WHERE rowid = ?", [.number(Int64(id))])
         }
     }
 

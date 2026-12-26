@@ -142,7 +142,113 @@ private func appointment(
     #expect(try await reopened.searchOrganizer("meet pap").notes == [1])
     #expect(try await reopened.searchOrganizer("\"paper samples\"") == OrganizerMatches(todos: [1]))
     #expect(try await reopened.searchOrganizer("from:paper") == OrganizerMatches())
+    var changes = library
+    changes.notes[0].body = "Choose the ink"
+    changes.todos.removeAll()
+    try await reopened.saveLibrary(changes)
+    #expect(try await reopened.searchOrganizer("paper") == OrganizerMatches())
+    #expect(try await reopened.searchOrganizer("ink") == OrganizerMatches(notes: [1]))
     try await reopened.clearMail()
     #expect(await reopened.state.info.calendarVisibility == nil)
-    #expect(try await reopened.searchOrganizer("paper") == OrganizerMatches())
+    #expect(try await reopened.searchOrganizer("ink") == OrganizerMatches())
+}
+
+@Test func markdownToolsUseUTF16SelectionsAndWebSyntax() throws {
+    let input = "🍀 Draft"
+    let selected = (input as NSString).range(of: "Draft")
+    let underline = try #require(MarkdownEdit.make(.underline, in: input, selection: selected))
+    #expect(underline.replacement == "++Draft++")
+    let output = (input as NSString).replacingCharacters(in: underline.range, with: underline.replacement)
+    #expect((output as NSString).substring(with: underline.selection) == "Draft")
+    let clear = try #require(MarkdownEdit.make(.underline, in: output, selection: underline.selection))
+    #expect((output as NSString).replacingCharacters(in: clear.range, with: clear.replacement) == input)
+    let list = try #require(
+        MarkdownEdit.make(.ordered, in: "- First\n- Second\n", selection: NSRange(location: 2, length: 12)))
+    #expect(list.replacement == "1. First\n2. Second")
+    let title = try #require(
+        MarkdownEdit.make(.heading(2), in: "Title", selection: NSRange(location: 5, length: 0)))
+    #expect(title.replacement == "## Title")
+    #expect(title.selection.location == 8)
+    #expect(MarkdownEdit.make(.link("file:///test"), in: input, selection: selected) == nil)
+}
+
+@Test func toDoEditorKeepsIndependentChanges() throws {
+    let item = Todo(id: 2, title: "Original", description: "Description", categoryId: 3, createdAt: "test")
+    var edited = item
+    edited.description = "New description"
+    var elsewhere = item
+    elsewhere.completed = true
+    elsewhere.dueDate = "2028-11-22"
+    elsewhere.dueTime = "15:40"
+    let combined = edited.mergingEdits(since: item, into: elsewhere)
+    #expect(combined.description == edited.description)
+    #expect(combined.completed)
+    #expect(combined.dueTime == "15:40")
+    edited = combined
+    edited.categoryId = nil
+    edited.dueDate = nil
+    edited.dueTime = nil
+    let data = try JSONEncoder().encode(edited.update(from: combined))
+    let fields = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(fields["categoryId"] is NSNull)
+    #expect(fields["dueDate"] is NSNull)
+    #expect(fields["dueTime"] is NSNull)
+    #expect(fields["title"] == nil)
+    #expect(fields["completed"] == nil)
+}
+
+@Test @MainActor
+func noteEditorRefreshesCleanCopiesAndProtectsUnsavedText() async throws {
+    let disk = TemporaryCache()
+    let box = try await Mailbox(cache: disk.open(), service: FixtureService([]))
+    var note = Note(
+        id: 7, title: "Proof", body: "Old text", categoryId: nil, updatedAt: "",
+        createdAt: "today", revision: 1)
+    let editor = OrganizerEditor(note)
+    note.body = "New text"
+    note.revision = 2
+    editor.receive(note)
+    #expect(editor.item == note)
+    #expect(!editor.conflict)
+
+    var mine = note
+    mine.title = "Proof\n review"
+    editor.edit(mine, in: box)
+    #expect(editor.item.title == "Proof review")
+    var theirs = note
+    theirs.body = "Changed on the web"
+    theirs.revision = 3
+    editor.receive(theirs)
+    #expect(editor.conflict && editor.dirty)
+    #expect(editor.item.body == mine.body)
+    #expect(editor.original == note)
+    editor.receive(nil)
+    #expect(editor.conflict && !editor.removed)
+    let other = OrganizerEditor(note)
+    var replacement = note
+    replacement.createdAt = "tomorrow"
+    other.receive(replacement)
+    #expect(other.removed)
+}
+
+@Test @MainActor
+func editorRetainsFailedChangesAndDoesNotSaveInvalidTitles() async throws {
+    let disk = TemporaryCache()
+    let service = FixtureService([])
+    let box = try await Mailbox(cache: disk.open(), service: service)
+    await box.refresh()
+    await service.goOffline(true)
+    var todo = Todo(id: 1, title: "Check", createdAt: "today")
+    let editor = OrganizerEditor(todo)
+    todo.title = "   "
+    editor.edit(todo, in: box)
+    await editor.save(in: box)
+    #expect(editor.item.validation != nil && editor.issue == nil)
+    todo.title = "Check the proof"
+    editor.edit(todo, in: box)
+    await editor.save(in: box)
+    #expect(editor.item == todo)
+    #expect(editor.issue != nil && editor.dirty && !editor.saving)
+    editor.edit(editor.original, in: box)
+    #expect(!editor.needsAttention)
 }

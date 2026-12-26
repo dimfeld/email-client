@@ -96,7 +96,7 @@ actor MailCache {
         state.pending = try db.value([PendingChange].self, for: "pending") ?? []
         state.drafts = try db.value([LocalDraft].self, for: "drafts") ?? []
         state.library = try db.value(Library.self, for: "library")
-        try OrganizerIndex.replace(state.library, in: db)
+        try db.transaction { try OrganizerIndex.update(from: nil, to: state.library, in: db) }
         let rows = try db.query("SELECT summary FROM threads WHERE summary IS NOT NULL") {
             try $0.decode(ThreadSummary.self)
         }
@@ -145,7 +145,7 @@ actor MailCache {
         try update { next in
             next.library = library
             try db.save(library, for: "library")
-            try OrganizerIndex.replace(library, in: db)
+            try OrganizerIndex.update(from: state.library, to: library, in: db)
         }
     }
 
@@ -226,7 +226,7 @@ actor MailCache {
             if let library {
                 next.library = library
                 try db.save(library, for: "library")
-                try OrganizerIndex.replace(library, in: db)
+                try OrganizerIndex.update(from: state.library, to: library, in: db)
             }
             let pending = Set(next.pending.map(\.change.thread))
             for id in next.rows.keys where !keep.contains(id) && !pending.contains(id) {
@@ -271,7 +271,9 @@ actor MailCache {
     }
 
     @discardableResult
-    func enqueue(_ action: MailAction, thread id: ThreadID, until: Date? = nil, notBefore: Date? = nil) throws -> PendingChange? {
+    func enqueue(_ action: MailAction, thread id: ThreadID, until: Date? = nil, notBefore: Date? = nil) throws
+        -> PendingChange?
+    {
         guard let raw = try original(id) else { throw MailError.missingThread }
         guard var item = raw.applying(state.pending).change(action, until: until) else { return nil }
         item.notBefore = notBefore
@@ -494,7 +496,7 @@ actor MailCache {
             try db.run("DELETE FROM state WHERE key = 'library'")
             next.rows.removeAll()
             next.library = nil
-            try OrganizerIndex.replace(nil, in: db)
+            try OrganizerIndex.update(from: state.library, to: nil, in: db)
             next.info.calendarVisibility = nil
             next.info.extra.removeAll()
             next.info.pinned.removeAll()

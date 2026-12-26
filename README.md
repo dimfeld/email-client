@@ -116,6 +116,8 @@ Removing a category moves its messages to **Needs classification**. They can be 
 2. Open [apple/EmailCheck.xcodeproj](apple/EmailCheck.xcodeproj) in Xcode. Select **EmailCheck** and a Mac, iPhone or iPad destination. Run the app.
 3. Enter the server address and token. Use HTTPS for a remote server. Wait for the first sync before you go offline.
 
+Open **To-dos**, **Notes**, **Calendar** and **Contacts** from the sidebar. You can read saved items offline. Connect to the server to edit notes and to-dos or reply to invitations.
+
 See [Apple app setup and offline use](docs/APPLE_CLIENT.md) for the sample mailbox, device signing, connection settings, cache limits and tests.
 
 ## Install the web app

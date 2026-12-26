@@ -1,10 +1,10 @@
 import SwiftUI
 
 enum Organizer: String, CaseIterable, Identifiable {
-    case calendar = "Calendar"
-    case contacts = "Contacts"
     case todos = "To-dos"
     case notes = "Notes"
+    case calendar = "Calendar"
+    case contacts = "Contacts"
     var id: Self { self }
     var symbol: String {
         switch self {
@@ -16,11 +16,15 @@ enum Organizer: String, CaseIterable, Identifiable {
     }
 }
 
+enum Destination: Hashable {
+    case mail(MailFolder)
+    case organizer(Organizer)
+}
+
 enum Panel: Identifiable {
     case settings, drafts, changes
     case compose(OutgoingMail)
     case snooze(ThreadSummary)
-    case organizer(Organizer)
 
     var id: String {
         switch self {
@@ -29,7 +33,6 @@ enum Panel: Identifiable {
         case .changes: "changes"
         case .compose(let mail): mail.id.uuidString
         case .snooze(let row): "snooze" + row.id.storageKey
-        case .organizer(let type): type.rawValue
         }
     }
 }
@@ -40,9 +43,68 @@ enum MailPane: Hashable {
 
 @MainActor @Observable
 final class MailNavigation {
-    var account: String?
-    var folder: MailFolder? = .inbox
-    var selected: ThreadID?
+    var account: String? {
+        didSet {
+            guard account != oldValue else { return }
+            selected = nil
+            search = ""
+            contactID = nil
+            calendar.selected = nil
+        }
+    }
+    var destination: Destination? = .mail(.inbox) {
+        didSet {
+            guard destination != oldValue else { return }
+            keepReaderFocus = false
+            if let folder, folder != lastFolder {
+                selected = nil
+                search = ""
+                lastFolder = folder
+            }
+        }
+    }
+    private var lastFolder: MailFolder = .inbox
+    var folder: MailFolder? {
+        if case .mail(let folder) = destination { return folder }
+        return nil
+    }
+    var organizer: Organizer? {
+        if case .organizer(let organizer) = destination { return organizer }
+        return nil
+    }
+    var compactColumn = NavigationSplitViewColumn.content
+    let notes = ItemBrowser<Note>()
+    let todos = ItemBrowser<Todo>()
+    let calendar = CalendarNavigation()
+    var contactID: String?
+    var contactSearch = ""
+
+    func open(_ item: Note) {
+        notes.open(item.id)
+        destination = .organizer(.notes)
+        compactColumn = .detail
+    }
+
+    func open(_ item: Todo) {
+        todos.open(item.id)
+        todos.showCompleted = item.completed
+        destination = .organizer(.todos)
+        compactColumn = .detail
+    }
+
+    func open(_ source: TodoSource) {
+        if account != nil { account = source.account }
+        destination = .mail(.all)
+        search = ""
+        selected = source.thread
+        sourceMessage = source.message
+        compactColumn = .detail
+    }
+
+    var sourceMessage: String?
+    var selected: ThreadID? {
+        didSet { if oldValue != selected { sourceMessage = nil } }
+    }
     var order: [ThreadID] = []
     // The next conversation gets a new reader, which must take focus from the old one.
     var keepReaderFocus = false
@@ -127,35 +189,48 @@ extension MailFolder {
 
 struct MailWindow: View {
     @Environment(Mailbox.self) private var box
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var sizeClass
+        @State private var narrowWindow = false
+        private var compact: Bool { sizeClass == .compact }
+    #else
+        private let compact = false
+    #endif
     @State private var navigation = MailNavigation()
-    @State private var compactColumn = NavigationSplitViewColumn.content
     @State private var columns = NavigationSplitViewVisibility.all
     @FocusState private var focusedPane: MailPane?
 
     var body: some View {
         @Bindable var nav = navigation
-        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $nav.compactColumn) {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 198, ideal: 238, max: 320)
         } content: {
-            ScrollViewReader { reader in
-                ConversationList()
-                    .focused($focusedPane, equals: .list)
-                    #if os(iOS)
-                        .onKeyPress(.rightArrow) {
-                            guard navigation.selected != nil else { return .ignored }
-                            focusedPane = .detail
-                            return .handled
+            if let kind = navigation.organizer {
+                OrganizerList(kind: kind, compact: compact)
+                    .navigationSplitViewColumnWidth(min: 285, ideal: 335, max: 480)
+            } else {
+                ScrollViewReader { reader in
+                    ConversationList()
+                        .focused($focusedPane, equals: .list)
+                        #if os(iOS)
+                            .onKeyPress(.rightArrow) {
+                                guard navigation.selected != nil else { return .ignored }
+                                focusedPane = .detail
+                                return .handled
+                            }
+                        #endif
+                        .onChange(of: navigation.selected) { _, id in
+                            navigation.keepReaderFocus = id != nil && focusedPane == .detail
+                            if let id { reader.scrollTo(id) }
                         }
-                    #endif
-                    .onChange(of: navigation.selected) { _, id in
-                        navigation.keepReaderFocus = id != nil && focusedPane == .detail
-                        if let id { reader.scrollTo(id) }
-                    }
+                }
+                .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
             }
-            .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
         } detail: {
-            if let id = navigation.selected, let row = box.state.rows[id] {
+            if let kind = navigation.organizer {
+                OrganizerDetail(kind: kind, compact: compact)
+            } else if let id = navigation.selected, let row = box.state.rows[id] {
                 Reader(row: row, focusedPane: $focusedPane).id(id)
             } else {
                 ContentUnavailableView(
@@ -164,8 +239,19 @@ struct MailWindow: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        #if os(iOS)
+            .onGeometryChange(for: Bool.self) {
+                $0.size.width < 1020
+            } action: {
+                narrowWindow = $0
+            }
+            .onChange(of: navigation.destination) {
+                // On a portrait iPad the sidebar covers the list until it closes.
+                if !compact && narrowWindow && navigation.destination != nil { columns = .doubleColumn }
+            }
+        #endif
         .onKeyPress(phases: .down) { press in
-            guard press.modifiers.isEmpty, navigation.panel == nil,
+            guard navigation.folder != nil, press.modifiers.isEmpty, navigation.panel == nil,
                 box.alert == nil
             else { return .ignored }
             if press.key == .delete || press.key == .deleteForward {
@@ -201,7 +287,8 @@ struct MailWindow: View {
                 if let item = navigation.undoableChange {
                     ChangeToast(item: item)
                 }
-                if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }) {
+                if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }
+                ) {
                     SendBanner(draft: draft)
                 }
             }
@@ -211,21 +298,11 @@ struct MailWindow: View {
             do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
             if navigation.undoableChange?.id == item.id { navigation.undoableChange = nil }
         }
-        .onChange(of: navigation.account) {
-            navigation.selected = nil
-            navigation.search = ""
-        }
-        .onChange(of: navigation.folder) { _, folder in
-            if folder != nil {
-                navigation.selected = nil
-                navigation.search = ""
-            }
-        }
         .onChange(of: box.state.info.accounts.map(\.email)) { _, emails in
             if let account = nav.account, !emails.contains(account) { nav.account = nil }
         }
         .onChange(of: box.state.info.categories.map(\.id)) { _, ids in
-            if case .category(let id) = nav.folder, !ids.contains(id) { nav.folder = .inbox }
+            if case .category(let id) = nav.folder, !ids.contains(id) { nav.destination = .mail(.inbox) }
         }
         .sheet(item: $nav.panel) { panel in
             Group {
@@ -235,7 +312,6 @@ struct MailWindow: View {
                 case .drafts: DraftsView()
                 case .compose(let mail): ComposerView(mail: mail)
                 case .snooze(let row): SnoozeView(row: row)
-                case .organizer(let kind): OrganizerView(kind: kind, account: nav.account)
                 }
             }
             .environment(navigation)
@@ -275,7 +351,7 @@ struct MailWindow: View {
         Task {
             do {
                 guard let thread = try await box.cache.thread(id), let message = thread.messages.last,
-                    navigation.selected == id, navigation.panel == nil
+                    navigation.folder != nil, navigation.selected == id, navigation.panel == nil
                 else { return }
                 navigation.panel = .compose(OutgoingMail(account: id.account, message: message, mode: mode))
             } catch {
@@ -322,14 +398,24 @@ private struct Sidebar: View {
 
     var body: some View {
         @Bindable var nav = nav
-        List(selection: $nav.folder) {
+        List(selection: $nav.destination) {
             if box.state.info.accounts.count > 1 {
                 Section {
                     AccountMenu()
                 }
             }
-            Section("Mailboxes") {
+            Section {
                 folder(.inbox)
+                ForEach(Organizer.allCases) { section in
+                    NavigationLink(value: Destination.organizer(section)) {
+                        Label(section.rawValue, systemImage: section.symbol)
+                    }
+                    .accessibilityIdentifier("organizer." + section.rawValue)
+                    .badge(
+                        section == .todos ? box.state.library?.todos.filter { !$0.completed }.count ?? 0 : 0)
+                }
+            }
+            Section("Mailboxes") {
                 folder(.important)
                 folder(.useful)
                 folder(.starred)
@@ -348,15 +434,6 @@ private struct Sidebar: View {
                     folder(.category(category.id))
                 }
                 folder(.pending)
-            }
-            Section("Organizer") {
-                ForEach(Organizer.allCases) { section in
-                    Button {
-                        nav.panel = .organizer(section)
-                    } label: {
-                        Label(section.rawValue, systemImage: section.symbol)
-                    }.buttonStyle(.plain)
-                }
             }
         }
         .listStyle(.sidebar)
@@ -390,7 +467,7 @@ private struct Sidebar: View {
             (nav.account == nil || nav.account == row.id.account) && row.unread
                 && type.includes(row, pinned: box.state.info.pinned)
         }.count
-        return NavigationLink(value: type) {
+        return NavigationLink(value: Destination.mail(type)) {
             Label(type.title(in: box.state.info), systemImage: type.symbol)
         }.badge(count)
     }
@@ -509,17 +586,19 @@ struct SyncBar: View {
                     }
                 }
                 #if os(iOS)
-                    Button {
-                        nav.compose(in: box)
-                    } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.title3.weight(.medium)).foregroundStyle(Color.accentColor)
-                            .mailTapTarget()
+                    if nav.organizer == nil || nav.organizer == .contacts {
+                        Button {
+                            nav.compose(in: box)
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                                .font(.title3.weight(.medium)).foregroundStyle(Color.accentColor)
+                                .mailTapTarget()
+                        }
+                        .accessibilityLabel("Compose")
+                        .accessibilityIdentifier("compose")
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(box.state.info.accounts.isEmpty)
                     }
-                    .accessibilityLabel("Compose")
-                    .accessibilityIdentifier("compose")
-                    .keyboardShortcut("n", modifiers: .command)
-                    .disabled(box.state.info.accounts.isEmpty)
                 #endif
             }
             .padding(.horizontal)

@@ -116,6 +116,21 @@
             Issue.record("A stale editor overwrote a newer note")
         } catch MailError.server(let code, _) { #expect(code == 409) }
 
+        let stale = OrganizerEditor(first)
+        var pending = first
+        pending.title = "Local version"
+        stale.edit(pending, in: box)
+        await stale.save(in: box)
+        #expect(stale.conflict && stale.item.title == pending.title)
+        await stale.loadLatest(in: box)
+        #expect(!stale.needsAttention && stale.item == updated)
+        var withSpace = updated
+        withSpace.title = "Paper "
+        stale.edit(withSpace, in: box)
+        await stale.save(in: box)
+        #expect(stale.item.title == "Paper " && stale.original.title == "Paper")
+        #expect(!stale.dirty && stale.original.revision == 3)
+
         let source = TodoSource(account: thread.id.account, key: thread.id.key, message: latest.id)
         var todo = Todo.extracted(latest.actionItems[0], source: source)
         todo.categoryId = category
@@ -140,7 +155,7 @@
         let saved = await restored.state.library
         #expect(saved?.notes.first { $0.id == id }?.categoryId == nil)
         #expect(saved?.todos.first { $0.id == todoId }?.completed == true)
-        try await box.editOrganizer(.deleteNote(updated))
+        try await box.editOrganizer(.deleteNote(stale.original))
         try await box.editOrganizer(.deleteTodo(done))
         #expect(try await api.library().todos.contains { $0.id == todoId } == false)
         #expect(try await !box.cache.searchOrganizer("proof").notes.contains(id))

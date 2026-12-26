@@ -1,217 +1,148 @@
 import SwiftUI
 
-struct OrganizerView: View {
+struct OrganizerList: View {
     let kind: Organizer
-    let account: String?
+    let compact: Bool
     @Environment(Mailbox.self) private var box
-    @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
-    @State private var mail: OutgoingMail?
-
-    private func matches(_ text: String) -> Bool {
-        search.isEmpty || text.localizedCaseInsensitiveContains(search)
-    }
+    @Environment(MailNavigation.self) private var nav
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let library = box.state.library {
-                    switch kind {
-                    case .calendar: Agenda(library: library, account: account)
-                    case .contacts: contacts(library).searchable(text: $search, prompt: "Search contacts")
-                    case .notes: notes(library).searchable(text: $search, prompt: "Search notes")
-                    case .todos: todos(library).searchable(text: $search, prompt: "Search to-dos")
-                    }
-                } else {
-                    ContentUnavailableView(
-                        "No Saved Data", systemImage: kind.symbol,
-                        description: Text("Connect to the server to download your organizer."))
-                }
-            }
-            .navigationTitle(kind.rawValue)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .sheet(item: $mail) { ComposerView(mail: $0) }
-        .panelSize()
-    }
-
-    private func contacts(_ library: Library) -> some View {
-        let visible = library.contacts.filter { person in
-            (account == nil || account == person.accountEmail)
-                && matches(
-                    ([person.name, person.organization ?? ""] + person.emails + person.phones).joined(
-                        separator: " "))
-        }
-        return List(visible) { contact in
-            NavigationLink {
-                Form {
-                    Section {
-                        if let company = contact.organization { Text(company) }
-                        ForEach(contact.emails, id: \.self) { address in
-                            Button {
-                                mail = OutgoingMail(account: contact.accountEmail, to: address)
-                            } label: {
-                                Label(address, systemImage: "envelope")
-                            }
-                        }
-                        ForEach(contact.phones, id: \.self) { phone in
-                            Label(phone, systemImage: "phone").textSelection(.enabled)
-                        }
-                    } footer: {
-                        Text(contact.accountEmail)
+        Group {
+            if let library = box.state.library {
+                switch kind {
+                case .todos:
+                    TodoList(library: library, browser: nav.todos)
+                case .notes:
+                    NotesList(library: library, browser: nav.notes)
+                case .contacts:
+                    ContactsList(library: library, compact: compact)
+                case .calendar:
+                    if compact {
+                        CalendarBoard(library: library, calendar: nav.calendar, compact: true)
+                    } else {
+                        CalendarNavigator(library: library, calendar: nav.calendar)
                     }
                 }
-                .formStyle(.grouped)
-                .navigationTitle(contact.name)
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(contact.name).font(.headline)
-                    if let address = contact.emails.first, address != contact.name {
-                        Text(address).foregroundStyle(.secondary)
-                    }
-                }.padding(.vertical, 4)
+            } else if box.syncing {
+                ProgressView("Loading \(kind.rawValue)")
+            } else {
+                ContentUnavailableView(
+                    "No Saved Data", systemImage: kind.symbol,
+                    description: Text("Connect to the server to download your organizer."))
             }
         }
-        .overlay { if visible.isEmpty { ContentUnavailableView("No Contacts", systemImage: kind.symbol) } }
-    }
-
-    private func notes(_ library: Library) -> some View {
-        let visible = library.notes.filter { matches($0.title + " " + $0.body) }
-        return List(visible) { note in
-            NavigationLink {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 15) {
-                        if !note.title.isEmpty { Text(note.title).font(.title2.bold()) }
-                        Text(note.body).lineSpacing(4)
-                    }
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding()
+        .navigationTitle(kind.rawValue)
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if (kind == .calendar || kind == .contacts) && box.state.info.accounts.count > 1 {
+                    AccountMenu().labelStyle(.iconOnly)
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(note.title.isEmpty ? "Untitled Note" : note.title).font(.headline).lineLimit(1)
-                    Text(note.body).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                    category(note.categoryId, library: library)
-                }.padding(.vertical, 5)
-            }
-        }
-        .overlay { if visible.isEmpty { ContentUnavailableView("No Notes", systemImage: kind.symbol) } }
-    }
-
-    private func todos(_ library: Library) -> some View {
-        let visible = library.todos.filter { matches($0.title + " " + $0.description) }
-        return List {
-            ForEach([false, true], id: \.self) { completed in
-                let group = visible.filter { ($0.completedAt != nil) == completed }
-                if !group.isEmpty {
-                    Section(completed ? "Completed" : "Open") {
-                        ForEach(group) { item in
-                            Label {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(item.title).font(.headline).strikethrough(completed)
-                                    if !item.description.isEmpty { Text(item.description).font(.callout) }
-                                    if let date = item.dueDate {
-                                        Text(date + " " + (item.dueTime ?? "")).foregroundStyle(.secondary)
-                                    }
-                                    category(item.categoryId, library: library)
-                                }.padding(.vertical, 4).textSelection(.enabled)
-                            } icon: {
-                                Image(systemName: completed ? "checkmark.circle.fill" : "circle")
-                            }
-                        }
-                    }
+                Button("Refresh", systemImage: "arrow.clockwise") {
+                    Task { await box.refresh() }
                 }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(box.busy || box.state.info.workOffline)
             }
         }
-        .overlay { if visible.isEmpty { ContentUnavailableView("No To-dos", systemImage: kind.symbol) } }
-    }
-
-    @ViewBuilder private func category(_ id: Int?, library: Library) -> some View {
-        if let name = library.categories.first(where: { $0.id == id })?.name {
-            Text(name).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { SyncBar() }
     }
 }
 
-private struct Agenda: View {
-    let library: Library
-    let account: String?
-    @State private var day = Date()
-
-    private var entries: [CalendarEntry] {
-        let calendars = Set(library.calendars.filter(\.selected).map(\.id))
-        return library.events.filter {
-            (account == nil || account == $0.accountEmail) && calendars.contains($0.calendarKey)
-                && $0.occurs(on: day)
-        }.sorted {
-            if $0.allDay != $1.allDay { return $0.allDay }
-            return ($0.start ?? .distantPast) < ($1.start ?? .distantPast)
-        }
-    }
+struct OrganizerDetail: View {
+    let kind: Organizer
+    let compact: Bool
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
 
     var body: some View {
-        let today = entries
-        VStack {
-            HStack {
-                Button {
-                    move(-1)
-                } label: {
-                    Label("Previous Day", systemImage: "chevron.left")
-                }
-                DatePicker("Day", selection: $day, displayedComponents: .date)
-                    .datePickerStyle(.compact).labelsHidden()
-                Button {
-                    move(1)
-                } label: {
-                    Label("Next Day", systemImage: "chevron.right")
-                }
-                Spacer()
-                Button("Today") { day = Date() }
-            }
-            .labelStyle(.iconOnly).padding(.horizontal)
-            List {
-                if today.isEmpty { ContentUnavailableView("No Saved Events", systemImage: "calendar") }
-                ForEach(today) { event in
-                    NavigationLink {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Text(event.summary).font(.title2.bold())
-                                if let start = event.start {
-                                    Text(
-                                        start.formatted(
-                                            date: .complete, time: event.allDay ? .omitted : .shortened))
-                                }
-                                if let location = event.location { Label(location, systemImage: "mappin") }
-                                if let organizer = event.organizer { Label(organizer, systemImage: "person") }
-                                if !event.attendees.isEmpty {
-                                    Label(event.attendees.joined(separator: ", "), systemImage: "person.2")
-                                }
-                                if let note = event.description { Text(note) }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled).padding()
+        Group {
+            if let library = box.state.library {
+                switch kind {
+                case .notes:
+                    if let editor = nav.notes.selection(in: library) {
+                        NoteDetail(library: library, browser: nav.notes, editor: editor)
+                            .id(ObjectIdentifier(editor))
+                    } else {
+                        ContentUnavailableView(
+                            "Select a Note", systemImage: kind.symbol,
+                            description: Text("Choose a note or create a new one."))
+                    }
+                case .todos:
+                    if let editor = nav.todos.selection(in: library) {
+                        TodoDetail(library: library, browser: nav.todos, editor: editor)
+                            .id(ObjectIdentifier(editor))
+                    } else {
+                        ContentUnavailableView(
+                            "Select a To-do", systemImage: kind.symbol,
+                            description: Text("Choose a to-do to edit its details or set a reminder."))
+                    }
+                case .contacts:
+                    if let person = library.contacts.first(where: {
+                        $0.id == nav.contactID && (nav.account == nil || $0.accountEmail == nav.account)
+                    }) {
+                        ContactDetail(person: person).id(person.id)
+                    } else {
+                        ContentUnavailableView("Select a Contact", systemImage: kind.symbol)
+                    }
+                case .calendar:
+                    if compact {
+                        if let event = nav.calendar.selected {
+                            CalendarEventDetail(event: event, calendar: nav.calendar, compact: true)
+                                .id(event.id)
                         }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            if !event.allDay, let start = event.start, let end = event.end {
-                                Text("\(start,style:.time) – \(end,style:.time)").font(.callout)
-                            } else {
-                                Text("All day").font(.callout)
-                            }
-                            Text(event.summary).font(.headline)
-                            if let location = event.location { Text(location).foregroundStyle(.secondary) }
-                            Text(event.accountEmail).font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical, 4)
+                    } else {
+                        CalendarBoard(library: library, calendar: nav.calendar, compact: false)
                     }
                 }
+            } else {
+                ContentUnavailableView(kind.rawValue, systemImage: kind.symbol)
             }
-            Text("Saved from \(library.start) until \(library.end)").font(.caption).foregroundStyle(
-                .secondary
-            ).padding(.bottom, 10)
         }
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
+}
 
-    private func move(_ days: Int) {
-        day = Calendar.current.date(byAdding: .day, value: days, to: day) ?? day
+struct OrganizerSearch: View {
+    let prompt: String
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Button("Search", systemImage: "magnifyingglass") { focused = true }
+                .keyboardShortcut("f", modifiers: .command)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .focused($focused)
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+            if !text.isEmpty {
+                Button("Clear Search", systemImage: "xmark.circle.fill") { text = "" }
+            }
+        }
+        .buttonStyle(.plain)
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+struct OrganizerEmpty: View {
+    let kind: Organizer
+    let search: String
+
+    var body: some View {
+        if search.isEmpty {
+            ContentUnavailableView("No \(kind.rawValue)", systemImage: kind.symbol)
+        } else {
+            ContentUnavailableView.search(text: search)
+        }
     }
 }

@@ -35,7 +35,7 @@ Each new preview process creates a new database. If you stop it before disconnec
 3. Enter the **base address** and token in the Apple app. The app adds `/api/v1/` to this address. Use `http://127.0.0.1:3000` for a server on the same Mac with the default port. A physical phone or tablet needs a reachable HTTPS address.
 4. Wait for **Synced**. Open **Settings** to check the time of the last full sync, account status and the number of saved conversations.
 
-**Keep this token private.** It grants access to all the mail and organizer data on the server. It also permits mail changes and sending. The app stores the token in Keychain. It does not need your Google credentials or API keys.
+**Keep this token private.** It grants access to all the mail and organizer data on the server. It also permits edits, mail delivery and replies to calendar invitations. The app stores the token in Keychain. It does not need your Google credentials or API keys.
 
 For remote access, use a private HTTPS endpoint with a certificate that the device trusts. Forward only `/api/v1/` to the local server. Preserve the `Authorization` and `X-Email-Check-Server` headers. Allow enough request space for base64 file data. Keep the web UI and its other routes private. The native token protects only the native API. The client rejects redirects and accepts plain HTTP only on loopback.
 
@@ -47,7 +47,7 @@ To rotate the token, change it on the server and restart the server. In each app
 - Use **Load Older Mail** to get more conversations. Use **Pin for Offline Use** to keep a conversation outside the normal limits. The app reserves up to 500 extra places for pins, older pages and recent changes. Pins take priority. A pin is local to this device. A star syncs to Gmail.
 - Open an attachment while connected to save its contents. Look for **Saved offline**. You can also pin a conversation and select **Save All Files**. The app shows the download size first. It saves files from all messages in the conversation. If a download stops, select **Save All Files** again to get the remaining files. If a sync removes the conversation or the file from the server, the app also removes its saved copy.
 - Search runs on the device first. Try `"field guide"`, `from:example.org`, `to:alex@example.org`, `in:starred` or `after:2026-01-01 before:2026-02-01`. Dates use UTC. **Search All Mail on Server** searches the server's local mail when more mail is available.
-- The reader shows text and links. It does not load remote images. Earlier messages and quoted text can be expanded. The organizer provides read-only copies of contacts, notes, to-dos and calendar events. The calendar window starts 14 days before the server's UTC date and includes the next 60 days.
+- The reader shows text and links. You can expand earlier messages and quoted text.
 - The app refreshes while active, when you return to it and when a connection returns. **Work Offline** stops new sync requests and stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**. Allow the app to finish syncing before you close it.
 
 With a hardware keyboard, use these shortcuts in the mail view. Text fields keep their usual keys.
@@ -71,6 +71,18 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 | Control-1 through Control-9 | Select an account in menu order                |
 
 Command-N also opens the composer. On iPhone and iPad, swipe a row for common actions. The conversation menu includes pinning and snooze controls.
+
+## Use the organizer
+
+Select **To-dos**, **Notes**, **Calendar** or **Contacts** in the sidebar. On iPhone, go back from the message list to show the sidebar. On Mac and iPad, select an item to see its details beside the list.
+
+- In **To-dos**, enter a title and select **Add**. Open a to-do to change its title, description, category, due date or time. Use **Scheduled** to see due dates in order. Drag open items within a category to change their order. On iPhone and iPad, select **Edit** first. Expand **Completed** to reopen an item. You can also add a to-do or reminder from an email and use **Open Source Email** to return to the message.
+- In **Notes**, select **New Note**. Notes and to-do descriptions use Markdown. Type or paste text, use the formatting buttons and select **Preview** to see the result. Use Command-N to start a note or a to-do in the current view. Use Command-F to search. Mail search also shows matching notes and to-dos.
+- Notes and to-dos share categories across accounts. Use the filter menu to select a category. Use **Manage Categories** to add, rename or delete one. If you delete a category, its items move to **Uncategorized**.
+- In **Calendar**, select **Day**, **Week** or **Month**. Select a day to see its events. Show or hide calendars by account. This setting applies to this device. Open an invitation to ignore it or choose a response. Check the account and event before you select **Send Response**. Google notifies the guests. If necessary, reconnect the account in the web app to grant calendar access.
+- In **Contacts**, search by name, organization, email address or phone number. Select an address to write from the contact's account. Select a phone number to call it. The web app manages Google sync for contacts and calendars.
+
+You can search and read saved items offline. The calendar cache starts 14 days before the server's UTC date and includes the next 60 days. Other dates, edits and invitation responses need a connection. Edits save automatically. Check for **Saved** before you close the app. If a save fails, use **Retry**. If another editor changed the same note, you can save your changes as a copy or load the latest version.
 
 ## Changes and delivery
 
@@ -103,6 +115,9 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 | `threads`                    | Return up to 25 changed conversations in one request.                   |
 | `list`                       | Page through a mailbox or search server mail.                           |
 | `library`                    | Return the current organizer data.                                      |
+| `organizer`                  | Change notes, to-dos, their order or shared categories.                 |
+| `events`                     | Get calendar events for a date range of up to 42 days.                  |
+| `invitation`                 | Ignore an invitation or send a confirmed response.                      |
 | `attachment`                 | Read a file by account, message and attachment ID.                      |
 | `change`                     | Apply a change to the specified Gmail message IDs.                      |
 | `submit`, `delivery`, `undo` | Queue a message, check delivery or cancel a send.                       |

@@ -19,70 +19,79 @@ struct Reader: View {
     var body: some View {
         Group {
             if let thread, let latest = thread.messages.last {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(row.subject)
-                                .font(.title2.bold())
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(row.id.account).font(.callout).foregroundStyle(.secondary)
-                        }
-                        if box.state.info.pinned.contains(row.id) {
-                            OfflineFiles(thread: thread)
-                        }
-                        if let wake = row.wakeDate {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label(
-                                    "Snoozed until \(wake.formatted(date: .abbreviated, time: .shortened))",
-                                    systemImage: "clock")
-                                ChangeButton(action: .unsnooze, row: row).buttonStyle(.borderless)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(row.subject)
+                                    .font(.title2.bold())
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(row.id.account).font(.callout).foregroundStyle(.secondary)
                             }
-                            .font(.callout)
-                        }
-                        if thread.messages.count > 1 {
-                            let count = thread.messages.count - 1
-                            Button {
-                                withAnimation { showHistory.toggle() }
-                            } label: {
-                                Label(
-                                    count == 1 ? "1 earlier message" : "\(count) earlier messages",
-                                    systemImage: showHistory ? "chevron.down" : "chevron.right"
-                                )
-                            }.buttonStyle(.plain).foregroundStyle(.secondary)
-                            if showHistory {
-                                ForEach(thread.messages.dropLast()) { message in
-                                    Divider()
-                                    MessageView(id: thread.id, message: message, expanded: true)
+                            if box.state.info.pinned.contains(row.id) {
+                                OfflineFiles(thread: thread)
+                            }
+                            if let wake = row.wakeDate {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label(
+                                        "Snoozed until \(wake.formatted(date: .abbreviated, time: .shortened))",
+                                        systemImage: "clock")
+                                    ChangeButton(action: .unsnooze, row: row).buttonStyle(.borderless)
+                                }
+                                .font(.callout)
+                            }
+                            if thread.messages.count > 1 {
+                                let count = thread.messages.count - 1
+                                Button {
+                                    withAnimation { showHistory.toggle() }
+                                } label: {
+                                    Label(
+                                        count == 1 ? "1 earlier message" : "\(count) earlier messages",
+                                        systemImage: showHistory ? "chevron.down" : "chevron.right"
+                                    )
+                                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                if showHistory {
+                                    ForEach(thread.messages.dropLast()) { message in
+                                        Divider()
+                                        MessageView(id: thread.id, message: message, expanded: true).id(
+                                            message.id)
+                                    }
                                 }
                             }
+                            Divider()
+                            MessageView(id: thread.id, message: latest, expanded: true).id(latest.id)
+                            #if os(macOS)
+                                HStack(spacing: 12) {
+                                    ReplyButton(id: row.id, message: latest, mode: .reply)
+                                    ReplyButton(id: row.id, message: latest, mode: .replyAll)
+                                    ReplyButton(id: row.id, message: latest, mode: .forward)
+                                }
+                                .buttonStyle(.bordered)
+                                .labelStyle(.titleOnly)
+                            #endif
                         }
-                        Divider()
-                        MessageView(id: thread.id, message: latest, expanded: true).id(latest.id)
+                        .frame(maxWidth: 760, alignment: .leading)
+                        .padding(20)
+                        .frame(maxWidth: .infinity)
                         #if os(macOS)
-                            HStack(spacing: 12) {
-                                ReplyButton(id: row.id, message: latest, mode: .reply)
-                                ReplyButton(id: row.id, message: latest, mode: .replyAll)
-                                ReplyButton(id: row.id, message: latest, mode: .forward)
-                            }
-                            .buttonStyle(.bordered)
-                            .labelStyle(.titleOnly)
+                            .background { PaneKeys(focusedPane: focusedPane, nav: nav) }
                         #endif
                     }
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(20)
-                    .frame(maxWidth: .infinity)
-                    #if os(macOS)
-                        .background { PaneKeys(focusedPane: focusedPane, nav: nav) }
-                    #endif
+                    .focusable()
+                    .focused(focusedPane, equals: .detail)
+                    .onKeyPress(.leftArrow) {
+                        focusedPane.wrappedValue = .list
+                        return .handled
+                    }
+                    .toolbar { ReaderToolbar(row: row, latest: latest) }
+                    .onAppear {
+                        if let message = nav.sourceMessage {
+                            proxy.scrollTo(message, anchor: .top)
+                            nav.sourceMessage = nil
+                        }
+                    }
                 }
-                .focusable()
-                .focused(focusedPane, equals: .detail)
-                .onKeyPress(.leftArrow) {
-                    focusedPane.wrappedValue = .list
-                    return .handled
-                }
-                .toolbar { ReaderToolbar(row: row, latest: latest) }
             } else if let issue {
                 ContentUnavailableView(
                     "Cannot Open Mail", systemImage: "envelope.badge", description: Text(issue))
@@ -107,7 +116,7 @@ struct Reader: View {
                 if !didOpen {
                     didOpen = true
                     showHistory =
-                        !nav.search.isEmpty
+                        nav.sourceMessage != nil || !nav.search.isEmpty
                         || saved.messages.dropLast().contains { $0.labels.contains("UNREAD") }
                     if row.unread
                         && box.state.info.accounts.contains(where: {
@@ -409,6 +418,10 @@ private struct MessageView: View {
                     if let due = item.dueAt ?? item.remindAt {
                         Text(due).font(.caption).foregroundStyle(.secondary)
                     }
+                    ExtractedTodoButton(
+                        item: item,
+                        source: TodoSource(
+                            account: id.account, key: id.key, message: message.id))
                 }
             } icon: {
                 Image(systemName: symbol).foregroundStyle(Color.accentColor)
@@ -518,6 +531,38 @@ private struct AttachmentView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(issue ?? "")
+        }
+    }
+}
+
+private struct ExtractedTodoButton: View {
+    let item: ExtractedItem
+    let source: TodoSource
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
+    @State private var saving = false
+    @State private var requestID = UUID()
+
+    var body: some View {
+        let todo = Todo.extracted(item, source: source)
+        if let existing = box.state.library?.todos.first(where: {
+            $0.source == source && $0.title == todo.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        }) {
+            Button("Open To-do", systemImage: "checkmark.circle") { nav.open(existing) }
+                .buttonStyle(.borderless)
+        } else {
+            Button(todo.dueDate == nil ? "Add To-do" : "Add Reminder", systemImage: "plus.circle") {
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do {
+                        try await box.editOrganizer(.createTodo(todo), id: requestID)
+                        requestID = UUID()
+                    } catch { box.alert = error.localizedDescription }
+                }
+            }
+            .buttonStyle(.borderless)
+            .disabled(saving || box.state.library == nil || box.state.info.workOffline)
         }
     }
 }
