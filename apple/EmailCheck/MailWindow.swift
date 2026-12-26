@@ -37,6 +37,13 @@ final class MailNavigation {
     var account: String?
     var folder: MailFolder? = .inbox
     var selected: ThreadID?
+    var order: [ThreadID] = []
+
+    func neighbor(_ step: Int) -> ThreadID? {
+        guard let selected, let index = order.firstIndex(of: selected), order.indices.contains(index + step)
+        else { return nil }
+        return order[index + step]
+    }
     var panel: Panel?
     var trash: ThreadSummary?
     var search = ""
@@ -104,10 +111,10 @@ struct MailWindow: View {
         @Bindable var nav = navigation
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             Sidebar()
-                .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 300)
+                .navigationSplitViewColumnWidth(min: 198, ideal: 238, max: 320)
         } content: {
             ConversationList()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 480)
+                .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
         } detail: {
             if let id = navigation.selected, let row = box.state.rows[id] {
                 Reader(row: row).id(id)
@@ -181,15 +188,7 @@ private struct Sidebar: View {
         List(selection: $nav.folder) {
             if box.state.info.accounts.count > 1 {
                 Section {
-                    Picker("Account", selection: $nav.account) {
-                        Text("All Accounts").tag(String?.none)
-                        ForEach(box.state.info.accounts) { item in
-                            Text(item.name).tag(Optional(item.email))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .accessibilityLabel("Account")
+                    AccountMenu()
                 }
             }
             Section("Mailboxes") {
@@ -202,7 +201,7 @@ private struct Sidebar: View {
                 Button {
                     nav.panel = .drafts
                 } label: {
-                    Label("Drafts & Outbox", systemImage: "doc.badge.clock")
+                    Label("Drafts", systemImage: "doc.badge.clock")
                 }.badge(box.state.drafts.count)
                 folder(.all)
             }
@@ -285,7 +284,7 @@ struct SyncBar: View {
                     } else if box.syncWarning != nil {
                         Label("Sync paused", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     } else if let last = box.state.info.lastSync {
-                        Label("Synced \(last, style:.relative) ago", systemImage: "checkmark.icloud")
+                        Label("Synced \(last, style:.time)", systemImage: "checkmark.icloud")
                     } else {
                         Text("No saved mail")
                     }
@@ -311,9 +310,24 @@ struct SyncBar: View {
                         Label("\(box.state.drafts.count)", systemImage: "doc.badge.clock")
                     }
                 }
+                #if os(iOS)
+                    Button {
+                        nav.compose(in: box)
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.title3.weight(.medium)).foregroundStyle(Color.accentColor)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Compose")
+                    .accessibilityIdentifier("compose")
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(box.state.info.accounts.isEmpty)
+                #endif
             }
             .padding(.horizontal)
-            .padding(.vertical, 11)
+            #if os(macOS)
+                .padding(.vertical, 11)
+            #endif
         }
         .font(.callout)
         .buttonStyle(.plain)

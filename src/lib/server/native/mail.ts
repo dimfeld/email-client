@@ -60,6 +60,7 @@ export function mailManifest(db: DatabaseSync, limit: number, extra: ThreadID[])
     displayName,
     alias,
     connected: Boolean(enabled && refreshToken),
+    hasOlder: false,
   }));
   const byLabel = db.prepare(`SELECT thread_key FROM thread_labels
     WHERE account_email = ? AND label = ?
@@ -78,13 +79,16 @@ export function mailManifest(db: DatabaseSync, limit: number, extra: ThreadID[])
     const row = lookup(id);
     if (row) threads.push({ id, version: row.version });
   }
-  for (const { email } of accounts) {
+  for (const account of accounts) {
+    const { email } = account;
+    const latest = recent.all(email, limit + 1);
+    account.hasOlder = latest.length > limit;
     for (const row of [
       ...byLabel.all(email, 'INBOX', limit),
       ...byLabel.all(email, 'STARRED', limit),
       ...snoozed.all(email, limit),
       ...byLabel.all(email, 'SENT', limit),
-      ...recent.all(email, limit),
+      ...latest.slice(0, limit),
     ])
       add({ account: email, key: String(row.thread_key) });
   }

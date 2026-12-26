@@ -126,6 +126,10 @@ it('keeps a window per folder and account and returns only safe, complete messag
   const response = await api('manifest', { limit: 1 }, { server: '' });
   expect(response.status).toBe(200);
   const manifest = await response.text();
+  expect(JSON.parse(manifest).accounts.map((item: { hasOlder: boolean }) => item.hasOlder)).toEqual(
+    [true, false]
+  );
+  expect(mailManifest(db, 10, []).accounts.every((item) => !item.hasOlder)).toBeTrue();
   expect(manifest).not.toContain('private-');
   expect(manifest).not.toContain('Review');
   expect(manifest).toContain('m:star');

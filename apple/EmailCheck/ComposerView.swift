@@ -42,17 +42,28 @@ struct ComposerView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("From").foregroundStyle(.secondary)
-                    Picker("From", selection: $mail.account) {
-                        ForEach(box.state.info.accounts) { account in
-                            Text(account.email).tag(account.email)
+                    Text("From").foregroundStyle(.secondary).fixedSize()
+                    Menu {
+                        Picker("From", selection: $mail.account) {
+                            ForEach(box.state.info.accounts) { account in
+                                Text(account.email).tag(account.email)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(mail.account).lineLimit(1).truncationMode(.middle)
+                            if mail.mode == .new {
+                                Image(systemName: "chevron.up.chevron.down").font(.caption)
+                            }
                         }
                     }
-                    .labelsHidden()
+                    .menuStyle(.borderlessButton)
                     .disabled(mail.mode != .new)
-                    Spacer()
+                    .layoutPriority(1)
+                    Spacer(minLength: 0)
                     Button("Cc/Bcc") { showCopies.toggle() }
                         .buttonStyle(.borderless)
+                        .fixedSize()
                 }
                 Divider()
                 recipient("To", value: $mail.to, field: .to)

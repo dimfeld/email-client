@@ -5,6 +5,7 @@ struct Account: Codable, Identifiable, Sendable {
     let displayName: String?
     let alias: String?
     let connected: Bool
+    var hasOlder: Bool?
 
     var id: String { email }
     var name: String { alias ?? displayName ?? email }
@@ -110,7 +111,7 @@ struct MailThread: Codable, Identifiable, Sendable {
             id: id, version: version, subject: last.subject.isEmpty ? "(No subject)" : last.subject,
             from: last.from, to: last.to, date: last.date,
             snippet: last.snippet.isEmpty ? String(last.body.prefix(240)) : last.snippet,
-            messageCount: messages.count, labels: labels,
+            messageCount: messages.count, labels: labels, hasReceived: !received.isEmpty,
             hasAttachments: messages.contains { !$0.attachments.isEmpty },
             category: classified?.category, categories: Set(received.compactMap(\.category)),
             levels: Set(received.compactMap(\.importance)),
@@ -130,6 +131,7 @@ struct ThreadSummary: Identifiable, Codable, Sendable {
     let snippet: String
     let messageCount: Int
     let labels: Set<String>
+    let hasReceived: Bool?
     let hasAttachments: Bool
     let category: String?
     let categories: Set<String>
@@ -140,6 +142,7 @@ struct ThreadSummary: Identifiable, Codable, Sendable {
     var inbox: Bool { labels.contains("INBOX") }
     var unread: Bool { labels.contains("UNREAD") }
     var starred: Bool { labels.contains("STARRED") }
+    var canReturnToInbox: Bool { !inbox && wakeDate == nil && (hasReceived ?? !labels.contains("SENT")) }
     var important: Bool { levels.contains("important") }
     var useful: Bool { important || levels.contains("useful") }
 }

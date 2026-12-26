@@ -111,7 +111,7 @@ struct ConnectView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(spacing: 12) {
-                    Image("email-check-192")
+                    Image(.mailLogo)
                         .resizable()
                         .frame(width: 82, height: 82)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))

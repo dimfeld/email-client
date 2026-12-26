@@ -1,0 +1,110 @@
+import SwiftUI
+
+// The blue tint uses the web app's accent and paper link colors from the asset catalog.
+struct SenderAvatar: View {
+    let name: String
+    var unread = false
+    @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = 35
+
+    private var initials: String {
+        let display = String(name.prefix { $0 != "@" })
+        let words = display.split(whereSeparator: { $0.isWhitespace || $0 == "." })
+        return words.prefix(2).compactMap(\.first).map { String($0) }.joined().uppercased()
+    }
+
+    private var tint: Color {
+        let colors: [Color] = [.accentColor, .teal, .indigo, .purple, .green, .brown]
+        let value = name.utf8.reduce(0) { ($0 &* 31) &+ Int($1) }
+        return colors[Int(value.magnitude % UInt(colors.count))]
+    }
+
+    var body: some View {
+        Text(initials)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint)
+            .frame(width: min(diameter, 50), height: min(diameter, 50))
+            .background(tint.opacity(0.13), in: Circle())
+            .overlay(alignment: .topTrailing) {
+                if unread {
+                    Circle().fill(Color.accentColor)
+                        .frame(width: 9, height: 9)
+                        .overlay { Circle().stroke(.background, lineWidth: 2) }
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+extension Account {
+    func label(in accounts: [Account]) -> String {
+        accounts.contains { $0.email != email && $0.name == name } ? email : name
+    }
+}
+
+struct AccountMenu: View {
+    @Environment(MailNavigation.self) private var nav
+    @Environment(Mailbox.self) private var box
+
+    var body: some View {
+        @Bindable var nav = nav
+        let account = box.state.info.accounts.first(where: { $0.email == nav.account })
+        Menu {
+            Picker("Account", selection: $nav.account) {
+                Text("All Accounts").tag(String?.none)
+                ForEach(box.state.info.accounts) { item in
+                    Text(item.name == item.email ? item.email : "\(item.name) · \(item.email)").tag(
+                        Optional(item.email))
+                }
+            }
+        } label: {
+            Label(
+                account?.label(in: box.state.info.accounts) ?? "All Accounts",
+                systemImage: account == nil ? "person.2.circle" : "person.crop.circle"
+            )
+            .lineLimit(1)
+        }
+        .accessibilityLabel("Account")
+        .accessibilityValue(account?.email ?? "All Accounts")
+        .menuStyle(.borderlessButton)
+    }
+}
+
+enum QuickFilter: String, CaseIterable {
+    case all = "All"
+    case unread = "Unread"
+    case important = "Important"
+    case files = "Files"
+
+    func includes(_ row: ThreadSummary) -> Bool {
+        switch self {
+        case .all: true
+        case .unread: row.unread
+        case .important: row.important
+        case .files: row.hasAttachments
+        }
+    }
+}
+
+struct FilterBar: View {
+    @Binding var filter: QuickFilter
+    let folder: MailFolder
+
+    private var available: [QuickFilter] {
+        switch folder {
+        case .important: [.all, .unread, .files]
+        case .sent: [.all, .files]
+        default: QuickFilter.allCases
+        }
+    }
+
+    var body: some View {
+        Picker("Filter saved mail", selection: $filter) {
+            ForEach(available, id: \.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Filter saved mail")
+    }
+}

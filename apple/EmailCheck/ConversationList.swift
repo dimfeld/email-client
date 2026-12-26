@@ -3,6 +3,7 @@ import SwiftUI
 struct ConversationList: View {
     @Environment(MailNavigation.self) private var nav
     @Environment(Mailbox.self) private var box
+    @State private var filter = QuickFilter.all
     @State private var matches: [ThreadID] = []
     @State private var remote: [ThreadID] = []
     @State private var offset = 0
@@ -14,7 +15,14 @@ struct ConversationList: View {
     private var query: ListQuery { ListQuery(account: nav.account, folder: folder, search: nav.search) }
     private var filtering: Bool { !query.search.isEmpty }
 
-    private var visible: [ThreadSummary] {
+    private var moreMail: Bool {
+        hasMore && !box.state.info.workOffline
+            && box.state.info.accounts.contains {
+                (nav.account == nil || $0.email == nav.account) && $0.hasOlder != false
+            }
+    }
+
+    private var results: [ThreadSummary] {
         if !filtering { return box.state.list(account: nav.account, folder: folder) }
         var seen = Set<ThreadID>()
         return (remote + matches).filter { seen.insert($0).inserted }.compactMap { box.state.rows[$0] }
@@ -22,18 +30,24 @@ struct ConversationList: View {
 
     var body: some View {
         @Bindable var nav = nav
-        let rows = visible
+        let rows = results.filter {
+            filtering || filter.includes($0) || (filter == .unread && $0.id == nav.selected)
+        }
         List(selection: $nav.selected) {
-            if filtering {
+            if !filtering {
+                FilterBar(filter: $filter, folder: folder)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+            } else {
                 Section {
-                    if hasMore && !box.state.info.workOffline {
+                    if moreMail {
                         Button(
                             offset == 0 ? "Search All Mail on Server" : "Get More Results",
                             systemImage: "magnifyingglass"
                         ) { fetchMore() }
                         .disabled(box.busy)
                     }
-                    Text(offset == 0 ? "Searching saved mail" : "Server and saved results")
+                    Text(offset == 0 ? "Saved mail" : "Server and saved results")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -44,8 +58,8 @@ struct ConversationList: View {
             ForEach(rows) { row in
                 NavigationLink(value: row.id) {
                     ConversationRow(row: row, showRecipient: folder == .sent && !filtering)
-                        .padding(.vertical, 5)
                 }
+                .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 12))
                 .accessibilityIdentifier("thread." + row.id.key)
                 .contextMenu { ConversationActions(row: row) }
                 .swipeActions(edge: .leading) {
@@ -59,7 +73,7 @@ struct ConversationList: View {
                     }
                 }
             }
-            if !filtering && hasMore && !box.state.info.workOffline && box.state.info.lastSync != nil {
+            if !filtering && moreMail && box.state.info.lastSync != nil {
                 Button("Load Older Mail", systemImage: "arrow.down.circle") { fetchMore() }
                     .disabled(box.busy)
                     .frame(maxWidth: .infinity)
@@ -68,7 +82,21 @@ struct ConversationList: View {
             }
         }
         .listStyle(.plain)
-        .animation(.default, value: box.state.pending.map(\.id))
+        .onChange(of: rows.map(\.id), initial: true) { _, ids in nav.order = ids }
+        .onChange(of: filter) {
+            if let id = nav.selected, let row = box.state.rows[id], !filter.includes(row) {
+                nav.selected = nil
+            }
+        }
+        #if os(macOS)
+            .onKeyPress("j") { move(1) }
+            .onKeyPress("k") { move(-1) }
+            .onKeyPress("e") { perform(.archive) }
+            .onKeyPress("s") {
+                guard let id = nav.selected, let row = box.state.rows[id] else { return .ignored }
+                return perform(row.starred ? .unstar : .star)
+            }
+        #endif
         .navigationTitle(folder.title(in: box.state.info))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -82,15 +110,23 @@ struct ConversationList: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { SyncBar() }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                #if os(iOS)
+                    if box.state.info.accounts.count > 1 {
+                        AccountMenu().labelStyle(.iconOnly)
+                    }
+                #endif
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await box.refresh() } }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(box.busy || box.state.info.workOffline)
-                Button("Compose", systemImage: "square.and.pencil") { nav.compose(in: box) }
-                    .keyboardShortcut("n", modifiers: .command)
-                    .disabled(box.state.info.accounts.isEmpty)
-                    .accessibilityIdentifier("compose")
+                #if os(macOS)
+                    Button("Compose", systemImage: "square.and.pencil") { nav.compose(in: box) }
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(box.state.info.accounts.isEmpty)
+                        .accessibilityIdentifier("compose")
+                #endif
             }
         }
+        .onChange(of: folder) { filter = .all }
         .onChange(of: query) {
             hasMore = true
             offset = 0
@@ -126,6 +162,14 @@ struct ConversationList: View {
             ContentUnavailableView(
                 "No Matches", systemImage: "magnifyingglass",
                 description: Text("Try a word, an address or a phrase in quotes."))
+        } else if filter != .all {
+            ContentUnavailableView {
+                Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                Text("This filter applies to mail saved on this device.")
+            } actions: {
+                Button("Show All") { filter = .all }
+            }
         } else if box.state.info.lastSync == nil && box.syncing {
             ProgressView("Saving mail for offline use").frame(maxWidth: .infinity).padding()
         } else if box.state.info.accounts.isEmpty && box.state.info.lastSync != nil {
@@ -143,9 +187,26 @@ struct ConversationList: View {
         }
     }
 
+    #if os(macOS)
+        private func move(_ step: Int) -> KeyPress.Result {
+            if let next = nav.neighbor(step) {
+                nav.selected = next
+            } else if nav.selected == nil {
+                nav.selected = nav.order.first
+            }
+            return .handled
+        }
+
+        private func perform(_ action: MailAction) -> KeyPress.Result {
+            guard let id = nav.selected, let row = box.state.rows[id] else { return .ignored }
+            nav.perform(action, on: row, in: box)
+            return .handled
+        }
+    #endif
+
     private func fetchMore() {
         let original = query
-        let previous = Set(visible.map(\.id))
+        let previous = Set(results.map(\.id))
         issue = nil
         Task {
             do {
@@ -179,15 +240,10 @@ private struct ConversationRow: View {
 
     var body: some View {
         let name = Message.name(showRecipient ? row.to : row.from)
-        HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 7) {
-                Circle().fill(row.unread ? Color.accentColor : .clear).frame(width: 8, height: 8)
-                if row.starred {
-                    Image(systemName: "star.fill").foregroundStyle(.orange).font(.caption2)
-                        .accessibilityLabel("Starred")
-                }
-            }.frame(width: 10).padding(.top, 5)
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .top, spacing: 11) {
+            SenderAvatar(name: name, unread: row.unread)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(showRecipient ? "To \(name)" : name)
                         .font(.headline).fontWeight(row.unread ? .bold : .medium)
@@ -195,27 +251,46 @@ private struct ConversationRow: View {
                     if row.messageCount > 1 {
                         Text("\(row.messageCount)").font(.caption).foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
                     if row.hasAttachments {
                         Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
                     }
+                    if row.starred {
+                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange)
+                            .accessibilityLabel("Starred")
+                    }
                     Text(timestamp).font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
-                Text(row.subject).font(.body).fontWeight(row.unread ? .semibold : .regular).lineLimit(1)
+                Text(row.subject).font(.subheadline).fontWeight(row.unread ? .semibold : .regular).lineLimit(
+                    1)
                 if !row.snippet.isEmpty {
-                    Text(row.snippet).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                    Text(row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if let wake = row.wakeDate {
-                    Label(wake.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
-                        .font(.caption).foregroundStyle(.orange)
-                } else if let category = box.state.info.categories.first(where: { $0.id == row.category }) {
-                    HStack(spacing: 4) {
-                        if row.important { Image(systemName: "exclamationmark.circle.fill") }
-                        Text(category.name).lineLimit(1)
+                HStack(spacing: 6) {
+                    if let wake = row.wakeDate {
+                        Label(wake.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
+                            .foregroundStyle(.orange)
+                    } else if let category = box.state.info.categories.first(where: { $0.id == row.category })
+                    {
+                        HStack(spacing: 4) {
+                            if row.important { Image(systemName: "exclamationmark.circle.fill") }
+                            Text(category.name)
+                        }.foregroundStyle(row.important ? Color.accentColor : Color.secondary)
                     }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(row.important ? Color.accentColor : Color.secondary)
+                    Spacer(minLength: 0)
+                    if box.state.info.accounts.count > 1,
+                        let account = box.state.info.accounts.first(where: { $0.email == row.id.account })
+                    {
+                        Text(account.label(in: box.state.info.accounts))
+                            .truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                    }
                 }
+                .padding(.top, 2)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -267,7 +342,7 @@ struct ConversationActions: View {
     var body: some View {
         ChangeButton(action: row.unread ? .markRead : .markUnread, row: row)
         ChangeButton(action: row.starred ? .unstar : .star, row: row)
-        if row.inbox || (!row.labels.contains("SENT") && row.wakeDate == nil) {
+        if row.inbox || row.canReturnToInbox {
             ChangeButton(action: row.inbox ? .archive : .unarchive, row: row)
         }
         Divider()

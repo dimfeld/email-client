@@ -7,6 +7,7 @@ struct Reader: View {
     @Environment(MailNavigation.self) private var nav
     @State private var thread: MailThread?
     @State private var didOpen = false
+    @State private var showHistory = false
     @State private var issue: String?
 
     private struct ReaderKey: Equatable {
@@ -26,53 +27,40 @@ struct Reader: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(row.id.account).font(.callout).foregroundStyle(.secondary)
                         }
-                        ForEach(thread.messages) { message in
-                            Divider()
-                            MessageView(id: thread.id, message: message, expanded: message.id == latest.id)
+                        if thread.messages.count > 1 {
+                            let count = thread.messages.count - 1
+                            Button {
+                                withAnimation { showHistory.toggle() }
+                            } label: {
+                                Label(
+                                    count == 1 ? "1 earlier message" : "\(count) earlier messages",
+                                    systemImage: showHistory ? "chevron.down" : "chevron.right"
+                                )
+                            }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            if showHistory {
+                                ForEach(thread.messages.dropLast()) { message in
+                                    Divider()
+                                    MessageView(id: thread.id, message: message, expanded: true)
+                                }
+                            }
                         }
-                        HStack(spacing: 12) {
-                            ReplyButton(id: row.id, message: latest, mode: .reply)
-                            ReplyButton(id: row.id, message: latest, mode: .replyAll)
-                            ReplyButton(id: row.id, message: latest, mode: .forward)
-                        }
-                        .buttonStyle(.bordered)
-                        .labelStyle(.titleOnly)
+                        Divider()
+                        MessageView(id: thread.id, message: latest, expanded: true).id(latest.id)
+                        #if os(macOS)
+                            HStack(spacing: 12) {
+                                ReplyButton(id: row.id, message: latest, mode: .reply)
+                                ReplyButton(id: row.id, message: latest, mode: .replyAll)
+                                ReplyButton(id: row.id, message: latest, mode: .forward)
+                            }
+                            .buttonStyle(.bordered)
+                            .labelStyle(.titleOnly)
+                        #endif
                     }
                     .frame(maxWidth: 760, alignment: .leading)
                     .padding(20)
                     .frame(maxWidth: .infinity)
                 }
-                .toolbar {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Menu {
-                            ReplyButton(id: row.id, message: latest, mode: .reply)
-                            ReplyButton(id: row.id, message: latest, mode: .replyAll)
-                            ReplyButton(id: row.id, message: latest, mode: .forward)
-                        } label: {
-                            Label("Reply or Forward", systemImage: "arrowshape.turn.up.left")
-                        }
-                        Button {
-                            nav.perform(row.starred ? .unstar : .star, on: row, in: box)
-                        } label: {
-                            Label(
-                                row.starred ? "Remove Star" : "Star",
-                                systemImage: row.starred ? "star.fill" : "star"
-                            )
-                            .foregroundStyle(row.starred ? Color.orange : Color.accentColor)
-                        }
-                        .help(row.starred ? "Remove Star" : "Star")
-                        .keyboardShortcut("s", modifiers: [.command, .shift])
-                        if row.inbox {
-                            ChangeButton(action: .archive, row: row).keyboardShortcut(
-                                "e", modifiers: .command)
-                        }
-                        Menu {
-                            ConversationActions(row: row)
-                        } label: {
-                            Label("More Actions", systemImage: "ellipsis.circle")
-                        }
-                    }
-                }
+                .toolbar { ReaderToolbar(row: row, latest: latest) }
             } else if let issue {
                 ContentUnavailableView(
                     "Cannot Open Mail", systemImage: "envelope.badge", description: Text(issue))
@@ -96,6 +84,7 @@ struct Reader: View {
                 thread = saved
                 if !didOpen {
                     didOpen = true
+                    showHistory = !nav.search.isEmpty
                     if row.unread
                         && box.state.info.accounts.contains(where: {
                             $0.email == row.id.account && $0.connected
@@ -108,6 +97,84 @@ struct Reader: View {
                 if !Task.isCancelled { issue = error.localizedDescription }
             }
         }
+    }
+}
+
+private struct ReaderToolbar: ToolbarContent {
+    let row: ThreadSummary
+    let latest: Message
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            neighbor(-1)
+                .keyboardShortcut(.upArrow, modifiers: .command)
+            neighbor(1)
+                .keyboardShortcut(.downArrow, modifiers: .command)
+            #if os(macOS)
+                star
+                archive
+                reply
+            #endif
+            Menu {
+                ConversationActions(row: row)
+            } label: {
+                Label("More Actions", systemImage: "ellipsis.circle")
+            }
+        }
+        #if os(iOS)
+            ToolbarItemGroup(placement: .bottomBar) {
+                star
+                Spacer()
+                if row.inbox || row.canReturnToInbox {
+                    archive
+                    Spacer()
+                }
+                ChangeButton(action: .delete, row: row)
+                Spacer()
+                reply
+            }
+        #endif
+    }
+
+    private func neighbor(_ step: Int) -> some View {
+        let destination = nav.neighbor(step)
+        let title = step < 0 ? "Previous Conversation" : "Next Conversation"
+        return Button(title, systemImage: step < 0 ? "chevron.up" : "chevron.down") {
+            if let destination { nav.selected = destination }
+        }
+        .disabled(destination == nil)
+        .help(title)
+    }
+
+    private var star: some View {
+        Button {
+            nav.perform(row.starred ? .unstar : .star, on: row, in: box)
+        } label: {
+            Label(row.starred ? "Remove Star" : "Star", systemImage: row.starred ? "star.fill" : "star")
+                .foregroundStyle(row.starred ? Color.orange : Color.accentColor)
+        }
+        .help(row.starred ? "Remove Star" : "Star")
+        .keyboardShortcut("s", modifiers: [.command, .shift])
+    }
+
+    @ViewBuilder private var archive: some View {
+        if row.inbox || row.canReturnToInbox {
+            ChangeButton(action: row.inbox ? .archive : .unarchive, row: row)
+                .keyboardShortcut("e", modifiers: .command)
+        }
+    }
+
+    private var reply: some View {
+        Menu {
+            ReplyButton(id: row.id, message: latest, mode: .reply)
+            ReplyButton(id: row.id, message: latest, mode: .replyAll)
+            ReplyButton(id: row.id, message: latest, mode: .forward)
+        } label: {
+            Label("Reply or Forward", systemImage: "arrowshape.turn.up.left")
+        }
+        .help("Reply or Forward")
     }
 }
 
@@ -150,13 +217,10 @@ private struct MessageView: View {
                     withAnimation { expanded.toggle() }
                 } label: {
                     HStack(alignment: .center, spacing: 10) {
-                        Text(message.sender.prefix(1).uppercased()).font(.headline)
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 36, height: 36)
-                            .background(Color.accentColor.opacity(0.12), in: Circle())
+                        SenderAvatar(name: message.sender)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(message.sender).font(.headline).lineLimit(2)
+                                Text(message.isSent ? "You" : message.sender).font(.headline).lineLimit(2)
                                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
