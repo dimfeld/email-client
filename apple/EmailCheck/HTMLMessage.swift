@@ -143,7 +143,10 @@ private struct EmailWebView: PlatformWebView {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // Mail shortcuts also run while a form field has focus, so do not let mail fields take focus.
             webView.evaluateJavaScript("""
+                document.querySelectorAll('input, textarea, select').forEach(field => field.inert = true)
+                document.querySelectorAll('[contenteditable]').forEach(item => item.removeAttribute('contenteditable'))
                 new ResizeObserver(() => window.webkit.messageHandlers.contentHeight.postMessage(document.body.scrollHeight)).observe(document.body)
                 """)
             Task { @MainActor in

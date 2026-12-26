@@ -255,11 +255,14 @@ struct MailWindow: View {
             }
         #endif
         .onKeyPress(phases: .down) { press in
-            guard navigation.folder != nil, focusedPane != .search, press.modifiers.isEmpty,
+            // Forward Delete always has the Fn modifier.
+            guard navigation.folder != nil, focusedPane != .search,
+                press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
                 navigation.panel == nil,
                 box.alert == nil
             else { return .ignored }
-            if press.key == .delete || press.key == .deleteForward {
+            // The Mac Delete key sends character 127, which is not KeyEquivalent.delete.
+            if press.key == .delete || press.key == "\u{7F}" || press.key == .deleteForward {
                 return shortcutAction(.delete)
             }
             switch press.characters {
