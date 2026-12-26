@@ -58,6 +58,7 @@
         await box.change(.archive, thread: cover.id)
         var reply = OutgoingMail(account: cover.id.account, message: latest, mode: .replyAll)
         reply.text = "Please use the blue cover."
+        reply.files = [OutgoingFile(filename: "proof.txt", mimeType: "text/plain", data: Data("Notes".utf8))]
         try await box.save(reply, send: true)
         #expect(box.state.rows[cover.id]?.inbox == false)
         #expect(try await api.threads([cover.id]).first?.summary?.inbox == true)
@@ -76,6 +77,10 @@
         await replay.undoSend(queued)
         #expect(replay.state.drafts.first?.status == .draft)
         #expect(try await api.delivery([reply.id]).first?.status == .draft)
+        var forward = OutgoingMail(account: cover.id.account, message: latest, mode: .forward)
+        forward.to = "reviewer@example.net"
+        #expect(try await api.submit(forward).status == .queued)
+        #expect(try await api.undo(forward.id).status == .draft)
         server.terminate()
         server.waitUntilExit()
         let offline = try await Mailbox(cache: MailCache(url: disk.url, serverId: api.serverId), service: api)

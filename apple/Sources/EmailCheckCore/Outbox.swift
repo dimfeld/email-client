@@ -96,6 +96,26 @@ enum ComposeMode: String, Codable, Sendable {
     case new, reply, replyAll, forward
 }
 
+struct OutgoingFile: Identifiable, Codable, Equatable, Sendable {
+    static let byteLimit = 25 * 1024 * 1024
+    static let countLimit = 100
+
+    let id: UUID
+    let filename: String
+    let mimeType: String
+    let size: Int
+    // Only populated during import and submission. The offline copy lives in draft_files.
+    var data: Data?
+
+    init(filename: String, mimeType: String, data: Data) {
+        id = UUID()
+        self.filename = filename
+        self.mimeType = mimeType
+        size = data.count
+        self.data = data
+    }
+}
+
 struct OutgoingMail: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var account: String
@@ -106,6 +126,7 @@ struct OutgoingMail: Identifiable, Codable, Equatable, Sendable {
     var bcc = ""
     var subject = ""
     var text = ""
+    var files: [OutgoingFile]?
 
     init(account: String, to: String = "") {
         id = UUID()
@@ -147,7 +168,7 @@ struct OutgoingMail: Identifiable, Codable, Equatable, Sendable {
         ![to, cc, bcc].joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var isEmpty: Bool { !hasRecipient && subject.isEmpty && text.isEmpty }
+    var isEmpty: Bool { !hasRecipient && subject.isEmpty && text.isEmpty && (files ?? []).isEmpty }
 }
 
 enum DeliveryStatus: String, Codable, Sendable {

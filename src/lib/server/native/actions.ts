@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { UNDO_SEND_SECONDS, type Draft } from '$lib/composer';
 import {
+  addDraftAttachment,
   createDraft,
   discardDraft,
   DraftError,
@@ -163,6 +164,24 @@ export function changeMail(
   });
 }
 
+// The MIME builder also checks the final encoded message against the Gmail limit.
+const fileBudget = 25 * 1024 * 1024;
+const upload = z.object({
+  filename: z
+    .string()
+    .min(1)
+    .max(255)
+    .regex(/^[^/\\\r\n]+$/),
+  mimeType: z
+    .string()
+    .max(255)
+    .regex(/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i),
+  data: z
+    .string()
+    .max(4 * Math.ceil(fileBudget / 3))
+    .base64(),
+});
+
 export const submitInput = z.object({
   id: operationId,
   account: identifier,
@@ -173,6 +192,7 @@ export const submitInput = z.object({
   bcc: z.string().max(8192),
   subject: z.string().max(4096),
   text: z.string().max(4_000_000),
+  files: z.array(upload).max(100).optional(),
 });
 
 function delivery(draft: Draft) {
@@ -202,6 +222,9 @@ export function submitMail(
         409,
         'Check Drafts and Sent in Email Check on the web before you send again.'
       );
+    const files = command.files ?? [];
+    if (files.reduce((sum, file) => sum + Buffer.byteLength(file.data, 'base64'), 0) > fileBudget)
+      throw new ClientError(413, 'Choose attachments that total 25 MiB or less.');
     let draft = await createDraft(
       db,
       {
@@ -222,6 +245,16 @@ export function submitMail(
         text: command.text,
         html: escapeHtml(command.text).replace(/\r?\n/g, '<br>'),
       });
+      for (const file of files) {
+        draft = addDraftAttachment(
+          db,
+          draft.id,
+          draft.version,
+          file.filename,
+          file.mimeType,
+          Buffer.from(file.data, 'base64')
+        );
+      }
       const queued = await queueDraft(db, draft.id, draft.version, UNDO_SEND_SECONDS);
       record.save();
       return delivery(queued);

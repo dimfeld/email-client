@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ComposerView: View {
     @State private var mail: OutgoingMail
@@ -7,6 +8,8 @@ struct ComposerView: View {
     @State private var confirmSend = false
     @State private var confirmDiscard = false
     @State private var closing = false
+    @State private var choosingFiles = false
+    @State private var importing = false
     @State private var saved = false
     @FocusState private var focused: Field?
     @Environment(Mailbox.self) private var box
@@ -92,6 +95,12 @@ struct ComposerView: View {
                     .focused($focused, equals: .text)
                     .accessibilityLabel("Message")
                     .accessibilityIdentifier("messageText")
+                if let files = mail.files, !files.isEmpty {
+                    FileStrip(files: files) { id in
+                        mail.files?.removeAll { $0.id == id }
+                        Task { await autosave() }
+                    }
+                }
                 if mail.mode == .forward {
                     Label("The server includes the original attachments.", systemImage: "paperclip")
                         .font(.caption).foregroundStyle(.secondary)
@@ -102,6 +111,16 @@ struct ComposerView: View {
                     Spacer()
                     Text(saved ? "Saved on this device" : "Local draft")
                         .font(.caption).foregroundStyle(.secondary)
+                    if importing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Attach Files", systemImage: "paperclip") { choosingFiles = true }
+                            .buttonStyle(.borderless)
+                            .labelStyle(.iconOnly)
+                            .font(.title3)
+                            .help("Attach Files")
+                            .keyboardShortcut("a", modifiers: [.command, .shift])
+                    }
                 }
             }
             .padding(16)
@@ -121,7 +140,21 @@ struct ComposerView: View {
                         .accessibilityIdentifier("send")
                 }
             }
-            .disabled(closing)
+            .disabled(closing || importing)
+            .fileImporter(
+                isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true
+            ) { result in
+                importing = true
+                Task {
+                    defer { importing = false }
+                    do {
+                        let previous = mail.files ?? []
+                        let added = try await Self.readFiles(result.get(), existing: previous)
+                        mail.files = previous + added
+                        await autosave()
+                    } catch { issue = error.localizedDescription }
+                }
+            }
             .confirmationDialog(
                 "Send from \(mail.account)?", isPresented: $confirmSend, titleVisibility: .visible
             ) {
@@ -177,8 +210,30 @@ struct ComposerView: View {
         }
     }
 
+    private nonisolated static func readFiles(_ urls: [URL], existing: [OutgoingFile]) async throws
+        -> [OutgoingFile]
+    {
+        guard existing.count + urls.count <= OutgoingFile.countLimit else { throw MailError.attachmentLimit }
+        var remaining = OutgoingFile.byteLimit - existing.reduce(0) { $0 + $1.size }
+        return try urls.map { url in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let metadata = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentTypeKey])
+            guard metadata.isRegularFile == true else { throw MailError.missingUpload }
+            guard (metadata.fileSize ?? 0) <= remaining else { throw MailError.attachmentLimit }
+            let data = try Data(contentsOf: url)
+            guard data.count <= remaining else { throw MailError.attachmentLimit }
+            remaining -= data.count
+            return OutgoingFile(
+                filename: url.lastPathComponent,
+                mimeType: metadata.contentType?.preferredMIMEType ?? "application/octet-stream", data: data)
+        }
+    }
+
     private func autosave() async {
-        guard !closing, !mail.isEmpty else { return }
+        guard !closing, !mail.isEmpty || box.state.drafts.contains(where: { $0.id == mail.id }) else {
+            return
+        }
         let current = mail
         do {
             try await box.save(current, send: false)
@@ -199,6 +254,44 @@ struct ComposerView: View {
                 closing = false
             }
         }
+    }
+}
+
+private struct FileStrip: View {
+    let files: [OutgoingFile]
+    let remove: (UUID) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack {
+                ForEach(files) { file in
+                    HStack(spacing: 9) {
+                        Image(systemName: "doc").foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(file.filename).lineLimit(1).truncationMode(.middle)
+                            Text(
+                                ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file)
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: 168, alignment: .leading)
+                        Button {
+                            remove(file.id)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 36, height: 39).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Remove \(file.filename)")
+                        .buttonStyle(.plain)
+                    }
+                    .font(.callout)
+                    .padding(.leading, 10)
+                    .padding(.vertical, 3)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -224,7 +317,12 @@ struct DraftsView: View {
                             Spacer()
                             Text(draft.status.title).font(.caption)
                         }
-                        Text(draft.mail.to).lineLimit(1)
+                        HStack {
+                            Text(draft.mail.to).lineLimit(1)
+                            if let files = draft.mail.files, !files.isEmpty {
+                                Label("\(files.count)", systemImage: "paperclip").foregroundStyle(.secondary)
+                            }
+                        }
                         Text(draft.mail.account).font(.callout).foregroundStyle(.secondary)
                         if let error = draft.error { Text(error).foregroundStyle(.orange) }
                         if draft.status == .uncertain || draft.status == .failed {

@@ -2,6 +2,8 @@
 // lives in memory. The fake Google transport never sends a message or a reply.
 import {
   createDatabase,
+  getEmailRowId,
+  getThreadEmails,
   replaceCalendars,
   replaceContacts,
   saveClassification,
@@ -229,11 +231,52 @@ replaceCalendars(
 createNote(db, { title: 'Field guide', body: 'Compare the proofs on recycled paper.' });
 createTodo(db, { title: 'Pick up the proofs', description: 'Ask for both ink samples.' });
 
-const google = (async (_account, url) => {
+const google = (async (owner, url) => {
   if (url.endsWith('/attachments/fixture'))
     return { data: Buffer.from('Paper weight: 120 g/sq m.').toString('base64url') };
   if (url.endsWith('/send')) return { id: 'sent-' + crypto.randomUUID() };
   if (url.endsWith('/modify') || url.endsWith('/trash')) return {};
+  // Forward uses the original Gmail payload, including its attachments.
+  const match = /\/messages\/([^/]+)$/.exec(url);
+  if (match) {
+    const id = decodeURIComponent(match[1]);
+    const row = getEmailRowId(db, owner.email, id);
+    const mail = row && getThreadEmails(db, row, owner.email).find((item) => item.gmailId === id);
+    if (mail) {
+      const headers = {
+        ...mail.headers,
+        'message-id': mail.headers?.['message-id'] || '<' + id + '@example.net>',
+        from: mail.fromAddress,
+        to: mail.toAddresses,
+        subject: mail.subject,
+        date: mail.messageDate ?? new Date(mail.sortTime).toUTCString(),
+      };
+      const text = mail.bodyText || mail.bodyHtml || '';
+      return {
+        id,
+        threadId: mail.threadId,
+        labelIds: mail.labels,
+        snippet: mail.snippet,
+        payload: {
+          mimeType: 'multipart/mixed',
+          headers: Object.entries(headers).map(([name, value]) => ({ name, value })),
+          parts: [
+            {
+              partId: '0',
+              mimeType: mail.bodyText ? 'text/plain' : 'text/html',
+              body: { data: Buffer.from(text).toString('base64url') },
+            },
+            ...(mail.attachments ?? []).map((file, i) => ({
+              partId: String(i + 1),
+              mimeType: file.mimeType,
+              filename: file.filename,
+              body: { attachmentId: 'fixture', size: file.size },
+            })),
+          ],
+        },
+      };
+    }
+  }
   throw new Error('The preview does not use Google.');
 }) as typeof googleApiRequest;
 

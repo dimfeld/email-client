@@ -148,7 +148,15 @@ final class Mailbox {
         }
         for draft in state.drafts where draft.needsSubmission {
             try checkActive()
-            guard let mail = try await cache.claim(draft.id) else { continue }
+            let mail: OutgoingMail
+            do {
+                guard let claimed = try await cache.claim(draft.id) else { continue }
+                mail = claimed
+            } catch MailError.missingUpload {
+                try await cache.reject(draft.id, reason: MailError.missingUpload.localizedDescription)
+                await reload()
+                continue
+            }
             progress = "Checking outbox"
             await reload()
             do {

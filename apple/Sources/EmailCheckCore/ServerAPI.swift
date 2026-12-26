@@ -32,6 +32,7 @@ enum MailError: LocalizedError, Equatable {
     case invalidAddress, invalidToken, wrongServer, invalidResponse, invalidQuery
     case server(Int, String)
     case missingThread, unavailableFile, busy, offline, pendingWork, pinLimit
+    case attachmentLimit, missingUpload
 
     var errorDescription: String? {
         switch self {
@@ -41,6 +42,8 @@ enum MailError: LocalizedError, Equatable {
             "This database differs from the one you connected to. Check the address before you reconnect."
         case .invalidResponse: "Check the server address and the version of Email Check."
         case .invalidQuery: "Check the search terms, quotes and dates."
+        case .attachmentLimit: "Choose up to 100 files with a total size of 25 MiB or less."
+        case .missingUpload: "Cannot read an attachment. Remove the file and attach it again."
         case .server(_, let reason): reason
         case .missingThread: "This conversation is no longer available."
         case .unavailableFile: "This attachment is unavailable. Refresh the conversation and try again."

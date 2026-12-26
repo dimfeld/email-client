@@ -391,3 +391,31 @@ it('keeps a wake time for every successful snooze after a partial provider failu
   expect(calls.map((url) => url.split('/').at(-2))).toEqual(['original', 'next', 'next']);
   expect(readThreads(db, [id])[0].snoozedMessages.sort()).toEqual(['next', 'original']);
 });
+
+it('stores file bytes in the queued message exactly once and validates metadata before writing', async () => {
+  const content = Buffer.from([0, 250, 1, 2, 3, 100]);
+  const file = {
+    filename: 'Notes.pdf',
+    mimeType: 'application/pdf',
+    data: content.toString('base64'),
+  };
+  const input = { ...message, id: randomUUID(), files: [file] };
+  for (const invalid of [
+    { data: 'not base64' },
+    { filename: '../item' },
+    { mimeType: 'text/plain\nBad' },
+  ]) {
+    expect((await api('submit', { ...input, files: [{ ...file, ...invalid }] })).status).toBe(400);
+  }
+  expect(db.prepare('SELECT count(*) AS n FROM email_drafts').get()!.n).toBe(0);
+  expect((await api('submit', input)).status).toBe(200);
+  expect((await api('submit', input)).status).toBe(200);
+  expect(getDraft(db, input.id).attachments).toHaveLength(1);
+  const row = db.prepare('SELECT content FROM draft_attachments WHERE draft_id = ?').get(input.id)!;
+  expect(Buffer.from(row.content as Uint8Array)).toEqual(content);
+  const mime = db.prepare('SELECT raw_message FROM email_drafts WHERE id = ?').get(input.id)!;
+  expect(Buffer.from(mime.raw_message as Uint8Array).toString()).toContain(file.data);
+  expect((await api('submit', { ...input, files: [{ ...file, data: 'YWJj' }] })).status).toBe(409);
+  expect((await api('submit', { ...input, id: randomUUID(), to: 'bad-address' })).status).toBe(400);
+  expect(db.prepare('SELECT count(*) AS n FROM draft_attachments').get()!.n).toBe(1);
+});

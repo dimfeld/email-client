@@ -235,3 +235,58 @@ import Testing
     #expect(cancelled.wakeAt == nil)
     #expect(cancelled.messages.map(\.labels) == thread.messages.map(\.labels))
 }
+
+@Test func outboxRetainsFileBytesAcrossCleanupEditsAndLostAcknowledgments() async throws {
+    let disk = TemporaryCache()
+    let original = try disk.open()
+    let first = OutgoingFile(
+        filename: "data.bin", mimeType: "application/octet-stream", data: Data([1, 254, 0, 3]))
+    let second = OutgoingFile(filename: "hello.txt", mimeType: "text/plain", data: Data("hello".utf8))
+    var mail = OutgoingMail(account: primary)
+    mail.files = [first, second]
+    #expect(!mail.isEmpty)
+    mail.to = secondary
+    try await original.saveDraft(mail, send: false)
+    try await original.clearFiles()
+    try await original.clearMail()
+    let cache = try disk.open()
+    var edited = try #require(await cache.state.drafts.first?.mail)
+    #expect(edited.files?.count == 2)
+    #expect(edited.files?.first?.data == nil)
+    edited.files?.removeFirst()
+    edited.subject = "Only one file"
+    try await cache.saveDraft(edited, send: true)
+    #expect(try await cache.claim(mail.id)?.files == [second])
+    let reopened = try disk.open()
+    #expect(try await reopened.claim(mail.id)?.files == [second])
+    let db = try Database(url: disk.url)
+    #expect(try db.query("SELECT count(*) FROM draft_files") { $0.number(0) }.first == 1)
+    try await reopened.record([Delivery(id: mail.id, status: .sent, sendAt: nil)])
+    #expect(try db.query("SELECT count(*) FROM draft_files") { $0.number(0) }.first == 0)
+    #expect(await reopened.state.drafts.isEmpty)
+    try await reopened.saveDraft(mail, send: false)
+    try await reopened.discardDraft(mail.id)
+    #expect(try db.query("SELECT count(*) FROM draft_files") { $0.number(0) }.first == 0)
+    mail.to = ""
+    try await reopened.saveDraft(mail, send: false)
+    mail.files = nil
+    try await reopened.saveDraft(mail, send: false)
+    #expect(await reopened.state.drafts.isEmpty)
+    #expect(try db.query("SELECT count(*) FROM draft_files") { $0.number(0) }.first == 0)
+}
+
+@Test func incompleteFileSelectionNeverEntersTheQueue() async throws {
+    let disk = TemporaryCache()
+    let cache = try disk.open()
+    var mail = OutgoingMail(account: primary, to: secondary)
+    let valid = OutgoingFile(filename: "a.txt", mimeType: "text/plain", data: Data("complete".utf8))
+    var invalid = OutgoingFile(filename: "b.txt", mimeType: "text/plain", data: Data("missing".utf8))
+    invalid.data = nil
+    mail.files = [valid, invalid]
+    await #expect(throws: MailError.missingUpload) { try await cache.saveDraft(mail, send: true) }
+    #expect(await cache.state.drafts.isEmpty)
+    let db = try Database(url: disk.url)
+    #expect(try db.query("SELECT count(*) FROM draft_files") { $0.number(0) }.first == 0)
+    mail.files = Array(repeating: valid, count: OutgoingFile.countLimit + 1)
+    await #expect(throws: MailError.attachmentLimit) { try await cache.saveDraft(mail, send: true) }
+}

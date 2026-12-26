@@ -72,6 +72,10 @@ actor MailCache {
               request BLOB NOT NULL, descriptor BLOB NOT NULL, content BLOB NOT NULL
             );
             CREATE INDEX IF NOT EXISTS byFileThread ON files(thread);
+            CREATE TABLE IF NOT EXISTS draft_files(
+              draft TEXT NOT NULL, id TEXT NOT NULL, content BLOB NOT NULL,
+              PRIMARY KEY (draft, id)
+            );
             \(MailIndex.schema)
             """)
         let info = try db.value(CacheInfo.self, for: "info") ?? CacheInfo(serverId: serverId)
@@ -277,7 +281,11 @@ actor MailCache {
 
     private func editDrafts(_ edit: (inout [LocalDraft]) throws -> Void) throws {
         try update { next in
+            let original = Set(next.drafts.map(\.id))
             try edit(&next.drafts)
+            for removed in original.subtracting(next.drafts.map(\.id)) {
+                try db.run("DELETE FROM draft_files WHERE draft = ?", [.text(removed.uuidString)])
+            }
             next.drafts.sort { $0.updatedAt > $1.updatedAt }
             try db.save(next.drafts, for: "drafts")
         }
@@ -285,11 +293,37 @@ actor MailCache {
 
     func saveDraft(_ mail: OutgoingMail, send: Bool) throws {
         try editDrafts { drafts in
-            if let previous = drafts.first(where: { $0.id == mail.id }), !previous.canEdit {
-                throw MailError.busy
+            let previous = drafts.first(where: { $0.id == mail.id })
+            if let previous, !previous.canEdit { throw MailError.busy }
+            if mail.isEmpty && !send {
+                drafts.removeAll { $0.id == mail.id }
+                return
             }
+            var saved = mail
+            let oldFiles = Set((previous?.mail.files ?? []).map(\.id))
+            var files = mail.files ?? []
+            guard files.count <= OutgoingFile.countLimit,
+                files.reduce(0, { $0 + $1.size }) <= OutgoingFile.byteLimit
+            else { throw MailError.attachmentLimit }
+            let draft = Database.Value.text(mail.id.uuidString)
+            for removed in oldFiles.subtracting(files.map(\.id)) {
+                try db.run(
+                    "DELETE FROM draft_files WHERE draft = ? AND id = ?", [draft, .text(removed.uuidString)])
+            }
+            for i in files.indices {
+                if !oldFiles.contains(files[i].id) {
+                    guard let data = files[i].data, data.count == files[i].size else {
+                        throw MailError.missingUpload
+                    }
+                    try db.run(
+                        "INSERT INTO draft_files(draft, id, content) VALUES (?, ?, ?)",
+                        [draft, .text(files[i].id.uuidString), .bytes(data)])
+                }
+                files[i].data = nil
+            }
+            saved.files = files.isEmpty ? nil : files
             drafts.removeAll { $0.id == mail.id }
-            drafts.append(LocalDraft(mail: mail, status: send ? .waiting : .editing))
+            drafts.append(LocalDraft(mail: saved, status: send ? .waiting : .editing))
         }
     }
 
@@ -314,7 +348,16 @@ actor MailCache {
         guard let i = state.drafts.firstIndex(where: { $0.id == id && $0.needsSubmission }) else {
             return nil
         }
-        let mail = state.drafts[i].mail
+        var mail = state.drafts[i].mail
+        mail.files = try mail.files?.map { file in
+            var file = file
+            file.data = try db.query(
+                "SELECT content FROM draft_files WHERE draft = ? AND id = ?",
+                [.text(id.uuidString), .text(file.id.uuidString)]
+            ) { $0.bytes(0) }.first
+            guard file.data?.count == file.size else { throw MailError.missingUpload }
+            return file
+        }
         try editDrafts { $0[i].status = .submitting }
         return mail
     }
