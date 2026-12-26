@@ -64,6 +64,24 @@ struct HTMLMessage: View {
 
 #if os(macOS)
 private typealias PlatformWebView = NSViewRepresentable
+
+// The web view is as tall as its message, so the reader must do the vertical scrolling.
+// WKWebView keeps all wheel events. Send it only the horizontal ones, for wide messages.
+private final class MessageWebView: WKWebView {
+    private var scrollsReader = true
+
+    override func scrollWheel(with event: NSEvent) {
+        // Keep one target for a full trackpad gesture and its momentum.
+        if event.phase.contains(.began) || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
+            scrollsReader = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+        }
+        if scrollsReader {
+            nextResponder?.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
 #else
 private typealias PlatformWebView = UIViewRepresentable
 #endif
@@ -80,7 +98,11 @@ private struct EmailWebView: PlatformWebView {
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.userContentController.add(coordinator, name: "contentHeight")
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        #if os(macOS)
+            let view = MessageWebView(frame: .zero, configuration: configuration)
+        #else
+            let view = WKWebView(frame: .zero, configuration: configuration)
+        #endif
         view.navigationDelegate = coordinator
         #if os(iOS)
             view.isOpaque = false
