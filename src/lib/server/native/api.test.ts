@@ -157,7 +157,8 @@ it('keeps a window per folder and account and returns only safe, complete messag
   });
   expect(threads.threads[0].messages[1]).toMatchObject({ body: 'Thanks', quote: '> old' });
   expect(threads.threads[1].messages[0].subject).toBe('Private to account two');
-  expect(JSON.stringify(threads)).not.toContain('tracking.invalid');
+  expect(threads.threads[0].messages[0].bodyHtml).toBe(original.bodyHtml);
+  expect(threads.threads[0].messages[0].body).not.toContain('tracking.invalid');
   expect(JSON.stringify(threads)).not.toContain('hidden');
 });
 
@@ -324,6 +325,7 @@ it('requires the matching account and message to download an attachment', async 
           {
             partId: '1',
             filename: 'doc.txt',
+            contentId: 'part@example.com',
             mimeType: 'text/plain',
             size: 5,
             inline: false,
@@ -335,6 +337,7 @@ it('requires the matching account and message to download an attachment', async 
     { downloadAttachments: false }
   );
   const file = readThreads(db, [id])[0].messages[0].attachments[0];
+  expect(file.contentId).toBe('part@example.com');
   const payload = { account, message: 'original', id: file.id };
   expect((await api('attachment', { ...payload, account: second })).status).toBe(404);
   expect((await api('attachment', { ...payload, message: 'missing' })).status).toBe(404);

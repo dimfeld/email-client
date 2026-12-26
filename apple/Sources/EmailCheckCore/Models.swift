@@ -49,6 +49,7 @@ struct Attachment: Codable, Identifiable, Hashable, Sendable {
     let filename: String
     let size: Int
     let mimeType: String
+    var contentId: String? = nil
 }
 
 struct FileRequest: Codable, Hashable, Sendable {
@@ -75,6 +76,7 @@ struct Message: Codable, Identifiable, Sendable {
     let sentAt: Int64
     var snippet = ""
     let body: String
+    var bodyHtml: String? = nil
     var quote = ""
     var truncated = false
     var labels: Set<String>

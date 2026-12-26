@@ -368,7 +368,9 @@ private struct MessageView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                 }
-                if !message.body.isEmpty {
+                if let html = message.bodyHtml, !html.isEmpty {
+                    HTMLMessage(thread: id, message: message, html: html)
+                } else if !message.body.isEmpty {
                     MessageText(text: message.body)
                 } else if !message.snippet.isEmpty {
                     Text(message.snippet).textSelection(.enabled)
@@ -378,7 +380,7 @@ private struct MessageView: View {
                 if message.truncated {
                     Text("The server saved only part of this message.").foregroundStyle(.secondary)
                 }
-                if !message.quote.isEmpty {
+                if message.bodyHtml?.isEmpty != false && !message.quote.isEmpty {
                     DisclosureGroup("Quoted Text") {
                         MessageText(text: message.quote).foregroundStyle(.secondary).padding(.top, 8)
                     }
@@ -430,7 +432,7 @@ private struct MessageText: View {
             }
     }
 
-    // No HTML rendering, JavaScript or remote images. Only offer explicit web and mail links.
+    // Only offer explicit web and mail links in plain text.
     private nonisolated static func linkedText(_ text: String) async -> AttributedString {
         var result = AttributedString(text)
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {

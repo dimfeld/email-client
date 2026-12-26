@@ -57,7 +57,7 @@ function threadLookup(db: DatabaseSync, accounts: { email: string }[]) {
       wakeAt,
       latest: Number(row.latest_email_id),
       snoozed: row.email_ids_json,
-      version: addressVersion + '/' + row.native_revision + '/' + (wakeAt ?? ''),
+      version: 'html1/' + addressVersion + '/' + row.native_revision + '/' + (wakeAt ?? ''),
     };
   };
 }
@@ -118,8 +118,7 @@ export function mailPage(db: DatabaseSync, input: MailListQuery) {
   };
 }
 
-// Keep paragraph breaks and link destinations in HTML-only mail. A device
-// never needs a web view or a request to the sender's image server.
+// Keep a readable plain-text version for messages that contain only HTML.
 function readableBody(email: StoredEmail) {
   if (email.bodyText.trim()) return email.bodyText;
   const html = sanitizeHtml(email.bodyHtml ?? '', {
@@ -159,6 +158,7 @@ function nativeMessage(email: StoredEmail, accounts: { email: string }[]) {
     sentAt: email.sortTime,
     snippet: email.snippet,
     body: latest || quotedContext,
+    bodyHtml: email.bodyHtml,
     quote: latest ? quotedContext : '',
     truncated: email.bodyTruncated,
     labels: email.labels.filter((label) =>
@@ -169,11 +169,12 @@ function nativeMessage(email: StoredEmail, accounts: { email: string }[]) {
     classificationFailed: Boolean(email.classificationError),
     actionItems: email.actionItems,
     reminders: email.reminders,
-    attachments: (email.attachments ?? []).map(({ id, filename, size, mimeType }) => ({
+    attachments: (email.attachments ?? []).map(({ id, filename, size, mimeType, contentId }) => ({
       id,
       filename,
       size,
       mimeType,
+      contentId,
     })),
   };
 }

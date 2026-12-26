@@ -29,6 +29,7 @@ struct ServerSettings: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var issue: String?
+    @AppStorage("remoteImageRules") private var savedRules = "[]"
     @State private var disconnect = false
     @State private var clear = false
     @State private var token = ""
@@ -92,6 +93,24 @@ struct ServerSettings: View {
                     Text(
                         "The app saves recent Inbox, Sent, Starred, Snoozed and All Mail conversations for each account. Pin a conversation to keep it even after it leaves these lists. Open an attachment to download it. Changes to the limit apply at the next sync."
                     )
+                }
+                Section("Remote Images") {
+                    let rules = (try? JSONDecoder().decode([String].self, from: Data(savedRules.utf8))) ?? []
+                    if rules.isEmpty {
+                        Text("No senders are saved on this device.").foregroundStyle(.secondary)
+                    }
+                    ForEach(rules, id: \.self) { rule in
+                        HStack {
+                            Text(String(rule.dropFirst(rule.hasPrefix("address:") ? 8 : 7)))
+                            Spacer()
+                            Button("Remove") {
+                                let remaining = rules.filter { $0 != rule }
+                                if let data = try? JSONEncoder().encode(remaining),
+                                    let text = String(data: data, encoding: .utf8)
+                                { savedRules = text }
+                            }
+                        }
+                    }
                 }
                 Section("Server") {
                     Text(session.address).textSelection(.enabled)
