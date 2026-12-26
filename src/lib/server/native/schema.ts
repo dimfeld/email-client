@@ -18,12 +18,21 @@ export function installNativeSync(db: DatabaseSync) {
       CREATE TABLE IF NOT EXISTS native_receipts (
         id TEXT PRIMARY KEY,
         digest TEXT NOT NULL,
+        result_id INTEGER,
         completed_at INTEGER NOT NULL
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS threads_recent_account
         ON threads(account_email, latest_sort_time DESC, latest_email_id DESC);
       CREATE INDEX IF NOT EXISTS snoozes_thread ON snoozes(account_email, thread_key);
     `);
+    if (
+      !db
+        .prepare('PRAGMA table_info(native_receipts)')
+        .all()
+        .some((row) => row.name === 'result_id')
+    ) {
+      db.exec('ALTER TABLE native_receipts ADD COLUMN result_id INTEGER');
+    }
     if (
       !db
         .prepare('PRAGMA table_info(threads)')
@@ -56,6 +65,7 @@ export function installNativeSync(db: DatabaseSync) {
         'other_contacts',
         'calendars',
         'calendar_events',
+        'ignored_calendar_invites',
         'notes',
         'todos',
         'pim_categories',
@@ -80,7 +90,7 @@ export function nativeState(db: DatabaseSync) {
   const day = new Date().toISOString().slice(0, 10);
   return {
     serverId: String(row.server_id),
-    libraryVersion: `${day}-${row.library_revision}`,
+    libraryVersion: `organizer1/${day}-${row.library_revision}`,
     day,
   };
 }

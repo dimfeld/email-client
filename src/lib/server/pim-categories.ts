@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { PimCategory } from '$lib/pim';
+import { pimTransaction } from './pim-schema';
 import { publishStateChange } from './state-events';
 
 /** An input error for notes, to-dos, or their categories. The message is for the user. */
@@ -65,8 +66,7 @@ export function renamePimCategory(database: DatabaseSync, id: number, name: stri
 
 /** Deletes the category. Its notes and to-dos stay, without a category. */
 export function deletePimCategory(database: DatabaseSync, id: number): void {
-  database.exec('BEGIN IMMEDIATE');
-  try {
+  pimTransaction(database, () => {
     // Moved to-dos go after the to-dos that already have no category, in their current order.
     const { next } = database
       .prepare(
@@ -77,10 +77,6 @@ export function deletePimCategory(database: DatabaseSync, id: number): void {
       .prepare('UPDATE todos SET category_id = NULL, position = position + ? WHERE category_id = ?')
       .run(next, id);
     database.prepare('DELETE FROM pim_categories WHERE id = ?').run(id);
-    database.exec('COMMIT');
-  } catch (error) {
-    database.exec('ROLLBACK');
-    throw error;
-  }
+  });
   publishStateChange('pim');
 }

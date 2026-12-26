@@ -13,6 +13,7 @@ import {
 } from '../src/lib/server/db';
 import { handleNativeRequest } from '../src/lib/server/native/api';
 import { createNote } from '../src/lib/server/notes';
+import { createPimCategory } from '../src/lib/server/pim-categories';
 import { createTodo } from '../src/lib/server/todos';
 import type { googleApiRequest } from '../src/lib/server/google-api';
 import { sendNextDraft } from '../src/lib/server/composer';
@@ -207,7 +208,7 @@ replaceCalendars(
       calendarId: 'primary',
       summary: 'Personal',
       timeZone: null,
-      backgroundColor: null,
+      backgroundColor: '#4575c6',
       selected: true,
     },
   ],
@@ -225,13 +226,35 @@ replaceCalendars(
       htmlLink: null,
       organizer: 'maya@example.net',
       attendees: [account],
+      responseStatus: 'needsAction',
     },
   ]
 );
-createNote(db, { title: 'Field guide', body: 'Compare the proofs on recycled paper.' });
-createTodo(db, { title: 'Pick up the proofs', description: 'Ask for both ink samples.' });
+const project = createPimCategory(db, 'Publishing');
+createNote(db, {
+  title: 'Field guide',
+  body: 'Compare the proofs on **recycled paper**.',
+  categoryId: project.id,
+});
+createTodo(db, {
+  title: 'Pick up the proofs',
+  description: 'Ask for both ink samples.',
+  categoryId: project.id,
+});
 
-const google = (async (owner, url) => {
+let reviewResponse = 'needsAction';
+const google = (async (owner, url, options) => {
+  if (url.endsWith('/primary/events/review') && owner.email === account) {
+    if (options?.method === 'PATCH') {
+      const data = options.data as { attendees: { responseStatus: string }[] };
+      reviewResponse = data.attendees[0].responseStatus;
+    }
+    return {
+      id: 'review',
+      etag: 'preview',
+      attendees: [{ email: account, self: true, responseStatus: reviewResponse }],
+    };
+  }
   if (url.endsWith('/attachments/fixture'))
     return { data: Buffer.from('Paper weight: 120 g/sq m.').toString('base64url') };
   if (url.endsWith('/send')) return { id: 'sent-' + crypto.randomUUID() };

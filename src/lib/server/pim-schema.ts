@@ -1,6 +1,20 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { reminderTime } from '$lib/pim';
 
+// The native API also writes the request receipt in this transaction.
+export function pimTransaction<T>(database: DatabaseSync, operation: () => T): T {
+  if (database.isTransaction) return operation();
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const result = operation();
+    database.exec('COMMIT');
+    return result;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 // Notes and to-dos. A to-do with a due date is a reminder. Notes and to-dos share one list of
 // user categories. The FTS tables use the row IDs.
 export const pimSchema = `

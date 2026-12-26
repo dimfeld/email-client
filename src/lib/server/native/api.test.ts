@@ -9,6 +9,7 @@ import {
   createDatabase,
   getEmailRowId,
   markDeleted,
+  replaceCalendars,
   replaceContacts,
   saveClassification,
   upsertAccount,
@@ -93,6 +94,9 @@ it('disables the API by default, authenticates before reading mail and binds ope
     'manifest',
     'threads',
     'library',
+    'organizer',
+    'events',
+    'invitation',
     'attachment',
     'list',
     'change',
@@ -473,4 +477,174 @@ it('stores file bytes in the queued message exactly once and validates metadata 
   expect((await api('submit', { ...input, files: [{ ...file, data: 'YWJj' }] })).status).toBe(409);
   expect((await api('submit', { ...input, id: randomUUID(), to: 'bad-address' })).status).toBe(400);
   expect(db.prepare('SELECT count(*) AS n FROM draft_attachments').get()!.n).toBe(1);
+});
+
+function edit(
+  change: unknown,
+  requestId = randomUUID(),
+  version = mailManifest(db, 1, []).libraryVersion
+) {
+  return api('organizer', { change, id: requestId, version });
+}
+
+it('saves note edits once, rejects stale copies, and keeps items when a category is deleted', async () => {
+  const category = await (await edit({ action: 'createCategory', name: 'Projects' })).json();
+  const categoryId = category.itemId;
+  expect(category.categories).toEqual([{ id: categoryId, name: 'Projects' }]);
+  const rename = {
+    action: 'renameCategory',
+    id: categoryId,
+    previousName: 'Projects',
+    name: 'Ideas',
+  };
+  expect((await (await edit(rename)).json()).categories[0].name).toBe('Ideas');
+  expect((await edit(rename)).status).toBe(409);
+  expect((await edit({ action: 'createCategory', name: 'ideas' })).status).toBe(400);
+  const requestId = randomUUID();
+  const create = { action: 'createNote', title: '', body: '# Draft', categoryId };
+  const result = await (await edit(create, requestId)).json();
+  const { id, createdAt, revision } = result.note;
+  expect(result.library).toBeUndefined();
+  expect(result.version).toBe(mailManifest(db, 1, []).libraryVersion);
+  expect((await edit({ ...create, body: 'duplicate' }, requestId)).status).toBe(409);
+  const update = {
+    action: 'updateNote',
+    id,
+    createdAt,
+    revision,
+    title: 'Sketch',
+    body: '**Important**',
+    categoryId,
+  };
+  const changed = await (await edit(update)).json();
+  expect(changed.note.revision).toBe(revision + 1);
+  expect((await edit(update)).status).toBe(409);
+  expect((await edit({ action: 'deleteNote', id, createdAt, revision })).status).toBe(409);
+  const replay = await (await edit(create, requestId)).json();
+  expect(replay.itemId).toBe(id);
+  expect(replay.library.notes).toEqual([changed.note]);
+  await edit({ action: 'createTodo', categoryId, title: 'File sketch' });
+  const removed = await (
+    await edit({ action: 'deleteCategory', id: categoryId, previousName: 'Ideas' })
+  ).json();
+  expect(removed.library.categories).toEqual([]);
+  expect(removed.library.notes[0].categoryId).toBeNull();
+  expect(removed.library.todos[0].categoryId).toBeNull();
+  expect((await edit({ action: 'deleteNote', id, createdAt, revision: revision + 1 })).status).toBe(
+    200
+  );
+  expect((await (await api('library')).json()).notes).toHaveLength(0);
+});
+
+it('preserves other edits, validates reminders, and links each to-do to the correct account', async () => {
+  const source = { account: second, message: original.id };
+  const create = {
+    action: 'createTodo',
+    title: 'Review',
+    description: 'Details',
+    source,
+    dueDate: '2031-01-04',
+    dueTime: '08:30',
+  };
+  const { todo } = await (await edit(create)).json();
+  expect(todo.source).toEqual({ ...source, key: id.key });
+  expect(todo.sourceEmailId).toBe(getEmailRowId(db, second, original.id));
+  expect((await edit({ ...create, dueDate: null })).status).toBe(400);
+  expect((await edit({ ...create, source: { account, message: 'gone' } })).status).toBe(409);
+  const target = { id: todo.id, createdAt: todo.createdAt };
+  const update = { action: 'updateTodo', ...target };
+  const previous = mailManifest(db, 1, []).libraryVersion;
+  const { todo: done } = await (await edit({ ...update, completed: true })).json();
+  expect(done.completedAt).toBeTruthy();
+  const stale = await (await edit({ ...update, title: 'Changed' }, randomUUID(), previous)).json();
+  expect(stale.library.todos[0]).toMatchObject({
+    ...target,
+    title: 'Changed',
+    completedAt: done.completedAt,
+  });
+  const { todo: reopened } = await (
+    await edit({ ...update, categoryId: null, completed: false, dueDate: null })
+  ).json();
+  expect(reopened).toMatchObject({
+    title: 'Changed',
+    description: 'Details',
+    completedAt: null,
+    dueDate: null,
+    dueTime: null,
+  });
+  const next = createTodo(db, { title: 'Next' });
+  const move = { action: 'reorderTodos', categoryId: null, ids: [next.id, todo.id] };
+  expect((await (await edit(move)).json()).todos.map((t: { id: number }) => t.id)).toEqual(
+    move.ids
+  );
+  expect((await edit({ ...move, ids: [todo.id, todo.id] })).status).toBe(400);
+  expect((await edit({ ...update, createdAt: 'different', completed: true })).status).toBe(409);
+  expect((await edit({ action: 'deleteTodo', ...target })).status).toBe(200);
+  expect((await (await api('library')).json()).todos).toHaveLength(1);
+});
+
+it('loads distant calendar ranges and requires confirmation before sending an invitation reply', async () => {
+  const key = { account, calendarId: 'primary', eventId: 'remote' };
+  const event = {
+    ...key,
+    summary: 'Review',
+    description: null,
+    location: null,
+    startAt: '2050-01-04',
+    endAt: '2050-01-05',
+    allDay: true,
+    status: 'confirmed',
+    htmlLink: null,
+    organizer: second,
+    attendees: [account],
+    responseStatus: 'needsAction',
+  };
+  replaceCalendars(
+    db,
+    account,
+    [
+      {
+        calendarId: key.calendarId,
+        summary: 'Mine',
+        timeZone: null,
+        backgroundColor: '#123456',
+        selected: true,
+      },
+    ],
+    [event, { ...event, eventId: 'cancelled', status: 'cancelled' }]
+  );
+  const library = await (await api('library')).json();
+  expect(library.invitations.map((e: { eventId: string }) => e.eventId)).toEqual(['remote']);
+  expect((await api('events', { start: '2050-01-03', end: '2051-01-01' })).status).toBe(400);
+  expect((await api('events', { start: '2050-02-30', end: '2050-03-02' })).status).toBe(400);
+  const range = await (await api('events', { start: '2050-01-03', end: '2050-01-10' })).json();
+  expect(range.events).toHaveLength(1);
+  expect(range.events[0]).toMatchObject({ eventId: 'remote', responseStatus: 'needsAction' });
+  const reply = { ...key, action: 'respond', response: 'accepted' };
+  expect((await api('invitation', reply)).status).toBe(400);
+  expect(
+    (await api('invitation', { ...reply, confirmed: true, calendarId: 'shared' })).status
+  ).toBe(409);
+  expect((await api('invitation', { ...key, action: 'ignore' })).status).toBe(200);
+  const ignored = await (await api('library')).json();
+  expect(ignored.version).not.toBe(library.version);
+  expect(ignored.invitations).toHaveLength(0);
+  expect(calls).toHaveLength(0);
+  google = (async (_, url, options) => {
+    calls.push(url);
+    return {
+      id: key.eventId,
+      etag: 'v1',
+      attendees: [
+        {
+          email: account,
+          self: true,
+          responseStatus: options?.method === 'PATCH' ? 'accepted' : 'needsAction',
+        },
+      ],
+    };
+  }) as typeof googleApiRequest;
+  const sent = await (await api('invitation', { ...reply, confirmed: true })).json();
+  expect(sent.event.responseStatus).toBe('accepted');
+  expect(calls).toHaveLength(2);
 });

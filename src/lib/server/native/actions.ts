@@ -54,7 +54,7 @@ export const changeInput = z
       (input.action === 'snooze' || input.action === 'unsnooze') === (input.wakeAt !== undefined)
   );
 
-function connectedAccount(db: DatabaseSync, email: string) {
+export function connectedAccount(db: DatabaseSync, email: string) {
   const account = listAccounts(db).find((item) => item.email === email);
   if (!account?.enabled || !account.refreshToken)
     throw new ClientError(409, 'Reconnect and enable this account in Email Check on the web.');
@@ -63,17 +63,22 @@ function connectedAccount(db: DatabaseSync, email: string) {
 
 // A request may have completed even when the device lost the response.
 // Remember its ID so a retry does not reverse a later change on another device.
-function receipt(db: DatabaseSync, command: { id: string }) {
+export function receipt(db: DatabaseSync, command: { id: string }) {
   const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex');
-  const previous = db.prepare('SELECT digest FROM native_receipts WHERE id = ?').get(command.id);
+  const previous = db
+    .prepare('SELECT digest, result_id FROM native_receipts WHERE id = ?')
+    .get(command.id);
   if (previous && previous.digest !== digest)
     throw new ClientError(409, 'This request ID is already in use.');
   return {
     complete: Boolean(previous),
-    save: () =>
+    resultId: previous?.result_id == null ? null : Number(previous.result_id),
+    save: (resultId: number | null = null) =>
       db
-        .prepare('INSERT INTO native_receipts (id, digest, completed_at) VALUES (?, ?, ?)')
-        .run(command.id, digest, Date.now()),
+        .prepare(
+          'INSERT INTO native_receipts (id, digest, result_id, completed_at) VALUES (?, ?, ?, ?)'
+        )
+        .run(command.id, digest, resultId, Date.now()),
   };
 }
 

@@ -3,6 +3,9 @@ import { getCalendarEvent, saveCalendarResponse } from './db';
 import { googleApiRequest, GoogleApiError, type GoogleAccount } from './google-api';
 import { canRespondToEvent, isCalendarResponse } from '$lib/calendar-response';
 
+// Only these messages are safe to return to a client.
+export class CalendarResponseError extends Error {}
+
 type RemoteEvent = {
   id?: string;
   etag?: string;
@@ -18,22 +21,24 @@ export async function respondToCalendarInvite(
   response: string,
   request = googleApiRequest
 ) {
-  if (!isCalendarResponse(response)) throw new Error('Choose Accept, Tentative, or Decline.');
+  if (!isCalendarResponse(response))
+    throw new CalendarResponseError('Choose Accept, Tentative, or Decline.');
   const stored = getCalendarEvent(database, account.email, calendarId, eventId);
   if (!stored || !canRespondToEvent(stored))
-    throw new Error('This event is not an invitation on your own calendar.');
+    throw new CalendarResponseError('This event is not an invitation on your own calendar.');
   const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`;
   try {
     const event = await request<RemoteEvent>(account, url);
     if (event.id !== eventId || event.status === 'cancelled')
-      throw new Error('This invitation is no longer available.');
+      throw new CalendarResponseError('This invitation is no longer available.');
     const attendee = event.attendees?.find(
       (item) =>
         item.self && item.email?.toLowerCase() === account.email.toLowerCase() && !item.organizer
     );
-    if (!attendee) throw new Error('The connected account is not the invited attendee.');
+    if (!attendee)
+      throw new CalendarResponseError('The connected account is not the invited attendee.');
     if (!event.etag)
-      throw new Error(
+      throw new CalendarResponseError(
         'Google did not return an event version. Refresh the calendar and try again.'
       );
     if (attendee.responseStatus === response) {
@@ -54,22 +59,22 @@ export async function respondToCalendarInvite(
       (item) => item.email?.toLowerCase() === account.email.toLowerCase()
     )?.responseStatus;
     if (!actual)
-      throw new Error(
+      throw new CalendarResponseError(
         'Google did not confirm your response. Refresh the calendar to check its status.'
       );
     saveCalendarResponse(database, account.email, calendarId, eventId, actual);
     if (actual !== response)
-      throw new Error(
+      throw new CalendarResponseError(
         `Google returned the response ${actual}. Refresh the calendar before trying again.`
       );
     return actual;
   } catch (error) {
     if (error instanceof GoogleApiError && error.status === 403)
-      throw new Error(
+      throw new CalendarResponseError(
         'Calendar write access is required. Reconnect this account in Settings and grant Calendar access, then try again.'
       );
     if (error instanceof GoogleApiError && error.status === 412)
-      throw new Error(
+      throw new CalendarResponseError(
         'The event changed while you replied. Refresh the calendar and review it before trying again.'
       );
     throw error;

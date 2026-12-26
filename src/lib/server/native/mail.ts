@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import sanitizeHtml from 'sanitize-html';
 import { addDays } from '$lib/calendar';
+import type { Todo } from '$lib/pim';
 import { splitQuotedReply } from '$lib/quoted-reply';
 import {
   getThreadEmails,
@@ -10,6 +11,7 @@ import {
   listCalendars,
   listCategories,
   listContacts,
+  listPendingCalendarInvites,
 } from '../db';
 import { DraftError, replyRecipients } from '../composer';
 import { emailBodyText } from '../email-search';
@@ -64,13 +66,16 @@ function threadLookup(db: DatabaseSync, accounts: { email: string }[]) {
 
 /** One window per account and mailbox. An active account must not displace a quiet one. */
 export function mailManifest(db: DatabaseSync, limit: number, extra: ThreadID[]) {
-  const accounts = listAccounts(db).map(({ email, displayName, alias, enabled, refreshToken }) => ({
-    email,
-    displayName,
-    alias,
-    connected: Boolean(enabled && refreshToken),
-    hasOlder: false,
-  }));
+  const accounts = listAccounts(db).map(
+    ({ email, displayName, alias, enabled, refreshToken, contactsSyncedAt }) => ({
+      email,
+      displayName,
+      alias,
+      contactsSyncedAt,
+      connected: Boolean(enabled && refreshToken),
+      hasOlder: false,
+    })
+  );
   const byLabel = db.prepare(`SELECT thread_key FROM thread_labels
     WHERE account_email = ? AND label = ?
     ORDER BY latest_sort_time DESC, latest_email_id DESC LIMIT ?`);
@@ -201,6 +206,20 @@ export function readThreads(db: DatabaseSync, ids: ThreadID[]) {
   });
 }
 
+// Include the account and Gmail IDs so the client can open a saved message offline.
+export function nativeTodos(db: DatabaseSync, todos: Todo[] = listTodos(db)) {
+  const source = db.prepare(`SELECT account_email AS account, thread_key AS key, gmail_id AS message
+    FROM emails WHERE id = ? AND deleted_at IS NULL`);
+  return todos.map((todo) => ({
+    ...todo,
+    source: todo.sourceEmailId ? (source.get(todo.sourceEmailId) ?? null) : null,
+  }));
+}
+
+export function readEvents(db: DatabaseSync, start: string, end: string) {
+  return listCalendarEventsBetween(db, start, end).filter((event) => event.status !== 'cancelled');
+}
+
 export function readLibrary(db: DatabaseSync) {
   const { day, libraryVersion } = nativeState(db);
   const start = addDays(day, -14);
@@ -220,11 +239,10 @@ export function readLibrary(db: DatabaseSync) {
       })
     ),
     calendars: listCalendars(db),
-    events: listCalendarEventsBetween(db, start, end).filter(
-      (event) => event.status !== 'cancelled'
-    ),
+    events: readEvents(db, start, end),
+    invitations: listPendingCalendarInvites(db),
     categories: listPimCategories(db),
     notes: listNotes(db),
-    todos: listTodos(db),
+    todos: nativeTodos(db),
   };
 }

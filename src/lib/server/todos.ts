@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { isDateKey } from '$lib/calendar';
 import { reminderTime, type Todo } from '$lib/pim';
 import { PimValidationError, requireCategory } from './pim-categories';
-import { pimMatchQuery } from './pim-schema';
+import { pimMatchQuery, pimTransaction } from './pim-schema';
 import { publishStateChange } from './state-events';
 
 export type TodoInput = {
@@ -207,24 +207,19 @@ export function deleteTodo(database: DatabaseSync, id: number): boolean {
  * not listed, such as completed ones, keep their place after the listed ones.
  */
 export function reorderTodos(database: DatabaseSync, categoryId: number | null, ids: number[]) {
-  const current = database
-    .prepare('SELECT id FROM todos WHERE category_id IS ? ORDER BY position, id')
-    .all(categoryId)
-    .map((row) => Number(row.id));
-  const members = new Set(current);
-  if (new Set(ids).size !== ids.length || ids.some((id) => !members.has(id)))
-    throw new PimValidationError('The list changed. Try the move again.');
-  const listed = new Set(ids);
-  const order = [...ids, ...current.filter((id) => !listed.has(id))];
-  const update = database.prepare('UPDATE todos SET position = ? WHERE id = ?');
-  database.exec('BEGIN IMMEDIATE');
-  try {
+  pimTransaction(database, () => {
+    const current = database
+      .prepare('SELECT id FROM todos WHERE category_id IS ? ORDER BY position, id')
+      .all(categoryId)
+      .map((row) => Number(row.id));
+    const members = new Set(current);
+    if (new Set(ids).size !== ids.length || ids.some((id) => !members.has(id)))
+      throw new PimValidationError('The list changed. Try the move again.');
+    const listed = new Set(ids);
+    const order = [...ids, ...current.filter((id) => !listed.has(id))];
+    const update = database.prepare('UPDATE todos SET position = ? WHERE id = ?');
     order.forEach((id, index) => update.run(index, id));
-    database.exec('COMMIT');
-  } catch (error) {
-    database.exec('ROLLBACK');
-    throw error;
-  }
+  });
   publishStateChange('pim');
 }
 

@@ -3,11 +3,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { getAttachmentRecord } from '../attachment-store';
 import { AttachmentUnavailableError, readAttachmentContent } from '../attachments';
+import { CalendarResponseError } from '../calendar-response';
 import { DraftError } from '../composer';
 import { getDatabase, getEmailActionTarget } from '../db';
 import { SearchQueryError } from '../email-search';
 import { GoogleApiError, type googleApiRequest } from '../google-api';
+import { NoteConflictError } from '../notes';
 import { outboxWorker } from '../outbox';
+import { PimValidationError } from '../pim-categories';
 import { snoozeWorker } from '../snooze';
 import {
   changeInput,
@@ -20,7 +23,14 @@ import {
   threadId,
   undoSubmission,
 } from './actions';
-import { mailManifest, mailPage, readLibrary, readThreads, snapshot } from './mail';
+import { mailManifest, mailPage, readEvents, readLibrary, readThreads, snapshot } from './mail';
+import {
+  changeInvitation,
+  changeOrganizer,
+  eventsInput,
+  invitationInput,
+  organizerInput,
+} from './organizer';
 import { installNativeSync, nativeState } from './schema';
 
 const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
@@ -101,6 +111,14 @@ export async function handleNativeRequest(
         );
       case 'library':
         return json(snapshot(db, () => readLibrary(db)));
+      case 'organizer':
+        return json(changeOrganizer(db, organizerInput.parse(data)));
+      case 'events': {
+        const { start, end } = eventsInput.parse(data);
+        return json({ events: readEvents(db, start, end) });
+      }
+      case 'invitation':
+        return json(await changeInvitation(db, invitationInput.parse(data), deps.google));
       case 'attachment': {
         const input = attachmentInput.parse(data);
         const record = getAttachmentRecord(db, input.id);
@@ -149,6 +167,9 @@ export async function handleNativeRequest(
   } catch (error) {
     if (error instanceof ClientError || error instanceof DraftError)
       return failure(error.status, error.message);
+    if (error instanceof NoteConflictError || error instanceof CalendarResponseError)
+      return failure(409, error.message);
+    if (error instanceof PimValidationError) return failure(400, error.message);
     if (error instanceof SearchQueryError) return failure(400, error.message);
     if (error instanceof z.ZodError) return failure(400, 'Check the request fields and limits.');
     if (error instanceof AttachmentUnavailableError)
