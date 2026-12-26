@@ -2,6 +2,8 @@
 
 Email Check is a local SvelteKit application that downloads Gmail messages, Google Contacts, and Google Calendar data through the Google APIs. It stores the data in SQLite and uses Jev to classify and raise useful messages.
 
+The [SwiftUI app for Mac, iPhone and iPad](docs/APPLE_CLIENT.md) connects to the same server. It saves mail for offline reading and search. You can pin conversations, open saved attachments, work on drafts and queue changes without a connection.
+
 ## Requirements
 
 - Bun
@@ -108,7 +110,15 @@ Renaming a category keeps existing messages in that category. Fixed level change
 
 Removing a category moves its messages to **Needs classification**. They can be classified again on the next import of those messages. If no categories remain, add a category before classifying mail.
 
-## Install as an app
+## Use the Apple app
+
+1. Set `EMAIL_CHECK_CLIENT_TOKEN` on the server to a private random value. Restart the updated server. The native API stays off when this value is empty.
+2. Open [apple/EmailCheck.xcodeproj](apple/EmailCheck.xcodeproj) in Xcode. Select **EmailCheck** and a Mac, iPhone or iPad destination. Run the app.
+3. Enter the server address and token. Use HTTPS for a remote server. Wait for the first sync before you go offline.
+
+See [Apple app setup and offline use](docs/APPLE_CLIENT.md) for the sample mailbox, device signing, connection settings, cache limits and tests.
+
+## Install the web app
 
 Open `http://127.0.0.1:3000` in a browser that supports PWA installation. Use the browser's install action to add Email Check to the desktop or home screen.
 

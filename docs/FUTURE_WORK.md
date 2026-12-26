@@ -4,7 +4,7 @@ These ideas are not part of the first MVP. They are possible next steps after no
 
 ## Full API support
 
-Add a versioned application API for accounts, messages, categories, classifications, watch health, imports, and future message actions. Keep the API separate from Google API details so other clients do not depend on the local process design.
+The [Apple app](APPLE_CLIENT.md) uses the versioned mail API. Extend it to support account administration, category changes, watch health and imports.
 
 ## Semantic search with dense vectors
 
@@ -14,9 +14,9 @@ Create embeddings for downloaded messages and store dense vectors in a local vec
 
 Expose safe read operations through an MCP server. Initial tools could list raised messages, search mail, read one stored message, and show account or watcher health. Keep Gmail mutation tools out until their confirmation and safety model is clear.
 
-## Native mobile app
+## Apple notifications
 
-Build a native mobile client after the local API and authentication model are stable. The first mobile version could show raised messages, categories, search results, and classification status. A later version could add notifications and safe Gmail actions.
+Add background updates and notifications for important messages. Let the user select the accounts and categories that can send notifications.
 
 ## Preload messages before they open
 
