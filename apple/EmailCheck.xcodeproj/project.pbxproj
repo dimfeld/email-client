@@ -1,56 +1,84 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
+	classes = {
+	};
 	objectVersion = 77;
 	objects = {
 
 /* Begin PBXFileReference section */
 		12A000000000000000000001 /* Email Check.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "Email Check.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		12A000000000000000000002 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/App.xcconfig; sourceTree = "<group>"; };
-		12A000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
-		12A000000000000000000004 /* EmailCheck.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Config/EmailCheck.entitlements; sourceTree = "<group>"; };
+		12A000000000000000000002 /* Config/App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/App.xcconfig; sourceTree = "<group>"; };
+		12A000000000000000000003 /* Config/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
+		12A000000000000000000004 /* Config/EmailCheck.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Config/EmailCheck.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		12B000000000000000000001 /* EmailCheck */ = {isa = PBXFileSystemSynchronizedRootGroup; path = EmailCheck; sourceTree = "<group>"; };
-		12B000000000000000000002 /* EmailCheckCore */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Sources/EmailCheckCore; sourceTree = "<group>"; };
+		12B000000000000000000001 /* EmailCheck */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = EmailCheck;
+			sourceTree = "<group>";
+		};
+		12B000000000000000000002 /* Sources/EmailCheckCore */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Sources/EmailCheckCore;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		12E000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		12C000000000000000000001 = {
 			isa = PBXGroup;
 			children = (
 				12B000000000000000000001 /* EmailCheck */,
-				12B000000000000000000002 /* EmailCheckCore */,
-				12A000000000000000000002 /* App.xcconfig */,
-				12A000000000000000000003 /* Info.plist */,
-				12A000000000000000000004 /* EmailCheck.entitlements */,
+				12B000000000000000000002 /* Sources/EmailCheckCore */,
+				12A000000000000000000002 /* Config/App.xcconfig */,
+				12A000000000000000000003 /* Config/Info.plist */,
+				12A000000000000000000004 /* Config/EmailCheck.entitlements */,
 				12C000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		12C000000000000000000002 /* Products */ = {isa = PBXGroup; children = (12A000000000000000000001,); name = Products; sourceTree = "<group>"; };
+		12C000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				12A000000000000000000001 /* Email Check.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
 		12D000000000000000000001 /* EmailCheck */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 12F000000000000000000002;
+			buildConfigurationList = 12F000000000000000000002 /* Build configuration list for PBXNativeTarget "EmailCheck" */;
 			buildPhases = (
 				12E000000000000000000001 /* Sources */,
 				12E000000000000000000002 /* Frameworks */,
 				12E000000000000000000003 /* Resources */,
 			);
-			buildRules = ();
-			dependencies = ();
+			buildRules = (
+			);
+			dependencies = (
+			);
 			fileSystemSynchronizedGroups = (
 				12B000000000000000000001 /* EmailCheck */,
-				12B000000000000000000002 /* EmailCheckCore */,
+				12B000000000000000000002 /* Sources/EmailCheckCore */,
 			);
 			name = EmailCheck;
 			productName = EmailCheck;
-			productReference = 12A000000000000000000001;
+			productReference = 12A000000000000000000001 /* Email Check.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -58,23 +86,48 @@
 /* Begin PBXProject section */
 		12D000000000000000000002 /* Project object */ = {
 			isa = PBXProject;
-			attributes = { BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; };
-			buildConfigurationList = 12F000000000000000000001;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 12F000000000000000000001 /* Build configuration list for PBXProject "EmailCheck" */;
 			developmentRegion = en;
-			knownRegions = (en, Base,);
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
 			mainGroup = 12C000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
-			productRefGroup = 12C000000000000000000002;
+			productRefGroup = 12C000000000000000000002 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (12D000000000000000000001,);
+			targets = (
+				12D000000000000000000001 /* EmailCheck */,
+			);
 		};
 /* End PBXProject section */
 
-		12E000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		12E000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		12E000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* Begin PBXResourcesBuildPhase section */
+		12E000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		12E000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
 		12F100000000000000000001 /* Debug */ = {
@@ -101,32 +154,40 @@
 		};
 		12F100000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 12A000000000000000000002;
-			buildSettings = {};
+			baseConfigurationReference = 12A000000000000000000002 /* Config/App.xcconfig */;
+			buildSettings = {
+			};
 			name = Debug;
 		};
 		12F100000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 12A000000000000000000002;
-			buildSettings = {};
+			baseConfigurationReference = 12A000000000000000000002 /* Config/App.xcconfig */;
+			buildSettings = {
+			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		12F000000000000000000001 = {
+		12F000000000000000000001 /* Build configuration list for PBXProject "EmailCheck" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (12F100000000000000000001, 12F100000000000000000002,);
+			buildConfigurations = (
+				12F100000000000000000001 /* Debug */,
+				12F100000000000000000002 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		12F000000000000000000002 = {
+		12F000000000000000000002 /* Build configuration list for PBXNativeTarget "EmailCheck" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (12F100000000000000000003, 12F100000000000000000004,);
+			buildConfigurations = (
+				12F100000000000000000003 /* Debug */,
+				12F100000000000000000004 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = 12D000000000000000000002;
+	rootObject = 12D000000000000000000002 /* Project object */;
 }
