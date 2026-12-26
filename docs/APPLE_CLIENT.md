@@ -6,6 +6,8 @@ Use the SwiftUI app on macOS 14 or later, iOS 17 or later, or iPadOS 17 or later
 
 Open [EmailCheck.xcodeproj](../apple/EmailCheck.xcodeproj) in Xcode 16 or later. Select the **EmailCheck** scheme. Choose **My Mac** or an iPhone or iPad simulator and press **Command-R**.
 
+To build a release for your Mac and install it in `~/Applications`, run `./scripts/install-mac-app.sh`. The script replaces an existing Email Check app after the build succeeds. Quit the app before you install the new version.
+
 For a physical device, select the **EmailCheck** target. Open **Signing & Capabilities**, select your development team and use a bundle identifier that your team can sign. Keep the identifier stable so the app can find its saved data after an update.
 
 ### Try a sample mailbox
