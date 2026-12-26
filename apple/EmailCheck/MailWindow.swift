@@ -6,6 +6,7 @@ enum Organizer: String, CaseIterable, Identifiable {
     case calendar = "Calendar"
     case contacts = "Contacts"
     var id: Self { self }
+    var destination: Destination { .organizer(self) }
     var symbol: String {
         switch self {
         case .calendar: "calendar"
@@ -156,6 +157,8 @@ final class MailNavigation {
 }
 
 extension MailFolder {
+    var destination: Destination { .mail(self) }
+
     func title(in info: CacheInfo) -> String {
         switch self {
         case .inbox: "Inbox"
@@ -408,7 +411,8 @@ private struct Sidebar: View {
             }
             Section {
                 folder(.inbox)
-                ForEach(Organizer.allCases) { section in
+                // A ForEach ID replaces the selection value of its row, so it must be a Destination.
+                ForEach(Organizer.allCases, id: \.destination) { section in
                     NavigationLink(value: Destination.organizer(section)) {
                         Label(section.rawValue, systemImage: section.symbol)
                     }
@@ -432,8 +436,8 @@ private struct Sidebar: View {
                 folder(.all)
             }
             Section("Categories", isExpanded: $showCategories) {
-                ForEach(box.state.info.categories) { category in
-                    folder(.category(category.id))
+                ForEach(box.state.info.categories.map { MailFolder.category($0.id) }, id: \.destination) {
+                    folder($0)
                 }
                 folder(.pending)
             }
@@ -471,7 +475,7 @@ private struct Sidebar: View {
         }.count
         return NavigationLink(value: Destination.mail(type)) {
             Label(type.title(in: box.state.info), systemImage: type.symbol)
-        }.badge(count)
+        }.badge(count).tag(type.destination)
     }
 }
 
