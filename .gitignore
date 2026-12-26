@@ -33,3 +33,10 @@ oauth_client.json
 .tim/reviews
 .tim/config/tim.local.yml
 .tim/workspaces
+
+# Swift and Xcode
+apple/.build/
+apple/.swiftpm/
+xcuserdata/
+DerivedData/
+*.xcuserstate

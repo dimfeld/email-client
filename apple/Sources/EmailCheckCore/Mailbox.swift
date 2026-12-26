@@ -1,0 +1,258 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class Mailbox {
+    @ObservationIgnored private let service: any MailService
+    @ObservationIgnored let cache: MailCache
+    @ObservationIgnored private var refreshAgain = false
+    @ObservationIgnored private var stopped = false
+
+    private(set) var state: CachedMail
+    private(set) var syncing = false
+    private(set) var loadingPage = false
+    private(set) var progress: String?
+    private(set) var connectionError: String?
+    private(set) var syncWarning: String?
+    var alert: String?
+
+    var busy: Bool { syncing || loadingPage }
+    var offline: Bool { state.info.workOffline || connectionError != nil }
+    var pendingCount: Int {
+        state.pending.count + state.drafts.filter(\.needsSubmission).count
+    }
+    var needsFrequentUpdates: Bool {
+        state.drafts.contains { $0.status == .queued || $0.status == .sending }
+    }
+
+    init(cache: MailCache, service: any MailService) async throws {
+        self.cache = cache
+        self.service = service
+        let initial = await cache.state
+        guard initial.info.serverId == service.serverId else { throw MailError.wrongServer }
+        self.state = initial
+    }
+
+    private func reload() async {
+        let latest = await cache.state
+        if latest.revision >= state.revision { state = latest }
+    }
+
+    private func checkActive() throws {
+        try Task.checkCancellation()
+        if stopped { throw CancellationError() }
+        if state.info.workOffline { throw MailError.offline }
+    }
+
+    func stop() { stopped = true }
+
+    func refresh() async {
+        guard !stopped, !state.info.workOffline else { return }
+        if busy {
+            refreshAgain = true
+            return
+        }
+        syncing = true
+        defer {
+            syncing = false
+            progress = nil
+        }
+        repeat {
+            refreshAgain = false
+            syncWarning = nil
+            do {
+                try checkActive()
+                try await flushChanges()
+                try await flushDrafts()
+                try checkActive()
+                progress = "Checking mail"
+                let info = state.info
+                let manifest = try await service.manifest(limit: info.limit, extra: info.extra)
+                try checkActive()
+                try await cache.begin(manifest)
+                connectionError = nil
+                await reload()
+                try await download(manifest.threads)
+                try checkActive()
+                var library: Library?
+                if manifest.libraryVersion != state.library?.version {
+                    progress = "Updating contacts and calendar"
+                    library = try await service.library()
+                }
+                try checkActive()
+                try await cache.finish(manifest, library: library)
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled && !state.info.workOffline {
+                    connectionError = error.localizedDescription
+                }
+                await reload()
+                return
+            }
+            await reload()
+        } while refreshAgain
+    }
+
+    private func download(_ versions: [ThreadVersion]) async throws {
+        let changes = try await cache.changed(versions)
+        for start in stride(from: 0, to: changes.count, by: 25) {
+            try checkActive()
+            progress = "Saving mail \(start) of \(changes.count)"
+            let ids = Array(changes[start..<min(start + 25, changes.count)])
+            let page = try await service.threads(ids)
+            try checkActive()
+            try await cache.accept(page, requested: ids)
+            await reload()
+        }
+    }
+
+    // Keep changes to the same conversation in order. A rejected change on
+    // one thread must not block a different thread or a read-only refresh.
+    private func flushChanges() async throws {
+        var blocked = Set<ThreadID>()
+        for item in state.pending {
+            let change = item.change
+            if item.error != nil || blocked.contains(change.thread) {
+                blocked.insert(change.thread)
+                continue
+            }
+            try checkActive()
+            progress = "Applying changes"
+            do {
+                let updated = try await service.change(change)
+                try await cache.acknowledge(change, response: updated)
+            } catch let error as MailError where error.needsAttention {
+                blocked.insert(change.thread)
+                try await cache.markChange(change.id, error: error.localizedDescription)
+            } catch MailError.server(let code, let message) where code >= 500 || code == 429 {
+                syncWarning = message
+                break
+            }
+            await reload()
+        }
+    }
+
+    private func flushDrafts() async throws {
+        let statusIDs = state.drafts.filter(\.needsStatus).map(\.id)
+        for start in stride(from: 0, to: statusIDs.count, by: 100) {
+            try checkActive()
+            let ids = Array(statusIDs[start..<min(start + 100, statusIDs.count)])
+            let statuses = try await service.delivery(ids)
+            let missing = Set(ids).subtracting(statuses.map(\.id))
+            try await cache.record(
+                statuses + missing.map { Delivery(id: $0, status: .uncertain, sendAt: nil) })
+            await reload()
+        }
+        for draft in state.drafts where draft.needsSubmission {
+            try checkActive()
+            guard let mail = try await cache.claim(draft.id) else { continue }
+            progress = "Checking outbox"
+            await reload()
+            do {
+                let result = try await service.submit(mail)
+                guard result.id == mail.id else { throw MailError.invalidResponse }
+                try await cache.record([result])
+            } catch let error as MailError where error.needsAttention {
+                try await cache.reject(mail.id, reason: error.localizedDescription)
+                alert = "The server did not accept this message. \(error.localizedDescription)"
+            } catch MailError.server(let code, let message) where code >= 500 || code == 429 {
+                syncWarning = message
+                break
+            }
+            await reload()
+        }
+    }
+
+    func loadPage(_ query: ListQuery) async throws -> MailPage {
+        guard !busy else { throw MailError.busy }
+        try checkActive()
+        loadingPage = true
+        defer {
+            loadingPage = false
+            progress = nil
+            if refreshAgain { scheduleRefresh() }
+        }
+        let result = try await service.list(query)
+        try await download(result.threads)
+        try await cache.remember(result.threads.map(\.id))
+        await reload()
+        return result
+    }
+
+    private func scheduleRefresh() {
+        Task { await refresh() }
+    }
+
+    func change(_ action: MailAction, thread id: ThreadID) async {
+        do {
+            try await cache.enqueue(action, thread: id)
+            await reload()
+            scheduleRefresh()
+        } catch { alert = error.localizedDescription }
+    }
+
+    func review(_ item: PendingChange, discard: Bool) async {
+        do {
+            guard !busy else { throw MailError.busy }
+            if discard {
+                try await cache.discardChange(item.change)
+            } else {
+                try await cache.markChange(item.id, error: nil)
+            }
+            await reload()
+            scheduleRefresh()
+        } catch { alert = error.localizedDescription }
+    }
+
+    func save(_ mail: OutgoingMail, send: Bool) async throws {
+        try await cache.saveDraft(mail, send: send)
+        await reload()
+        if send { scheduleRefresh() }
+    }
+
+    func discardDraft(_ draft: LocalDraft) async {
+        do {
+            try await cache.discardDraft(draft.id)
+            await reload()
+        } catch { alert = error.localizedDescription }
+    }
+
+    func undoSend(_ draft: LocalDraft) async {
+        do {
+            if draft.status == .waiting {
+                try await cache.cancelWaiting(draft.id)
+            } else {
+                try checkActive()
+                let delivery = try await service.undo(draft.id)
+                guard delivery.id == draft.id else { throw MailError.invalidResponse }
+                try await cache.record([delivery])
+            }
+            await reload()
+        } catch { alert = error.localizedDescription }
+    }
+
+    func attachment(_ descriptor: Attachment, message: String, in thread: ThreadID) async throws -> Data {
+        let file = FileRequest(account: thread.account, message: message, id: descriptor.id)
+        if let data = try await cache.file(file) { return data }
+        try checkActive()
+        let content = try await service.attachment(file)
+        try checkActive()
+        try await cache.saveFile(content, request: file, for: thread, descriptor: descriptor)
+        await reload()
+        return content
+    }
+
+    func configure(limit: Int, workOffline: Bool) async throws {
+        try await cache.setOptions(limit: limit, workOffline: workOffline)
+        await reload()
+        if !workOffline { scheduleRefresh() }
+    }
+
+    func clear(filesOnly: Bool) async throws {
+        guard !busy else { throw MailError.busy }
+        if filesOnly { try await cache.clearFiles() } else { try await cache.clearMail() }
+        await reload()
+    }
+}

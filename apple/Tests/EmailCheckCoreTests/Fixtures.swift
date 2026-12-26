@@ -1,0 +1,128 @@
+import Foundation
+
+@testable import EmailCheckCore
+
+let primary = "me@example.org"
+let secondary = "second@example.org"
+let fixtureID = "fixture-server"
+let file = Attachment(id: 12, filename: "meeting.pdf", size: 5, mimeType: "application/pdf")
+
+func makeThread(
+    _ key: String = "sample", account: String = primary, version: String = "1",
+    labels: Set<String> = ["INBOX", "UNREAD"], body: String = "Meet at the library tomorrow."
+) -> MailThread {
+    let message = Message(
+        id: "message-\(key)", from: "Jo <jo@news.example.org>", to: account, replyTo: "jo@example.org",
+        replyCc: "other@example.org", subject: "Meeting \(key)", sentAt: 1_767_225_600_000,
+        body: body, quote: "Old text", labels: labels, category: "action", importance: "important",
+        attachments: key == "sample" ? [file] : []
+    )
+    return MailThread(id: ThreadID(account: account, key: key), version: version, messages: [message])
+}
+
+func makeManifest(_ threads: [MailThread]) -> Manifest {
+    Manifest(
+        serverId: fixtureID, libraryVersion: "1",
+        accounts: [
+            Account(email: primary, displayName: "Me", alias: nil, connected: true),
+            Account(email: secondary, displayName: nil, alias: nil, connected: true),
+        ],
+        categories: [
+            MailCategory(id: "action", name: "Action needed", description: "", level: "important")
+        ], threads: threads.map { ThreadVersion(id: $0.id, version: $0.version) })
+}
+
+final class TemporaryCache {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    var url: URL { folder.appending(path: "mail.sqlite") }
+    func open() throws -> MailCache { try MailCache(url: url, serverId: fixtureID) }
+    deinit { try? FileManager.default.removeItem(at: folder) }
+}
+
+actor FixtureService: MailService {
+    nonisolated let serverId = fixtureID
+    var items: [MailThread]
+    var offline = false
+    var failPage: Int?
+    var reject: ThreadID?
+    var dropConfirmation = false
+    var changes: [MailChange] = []
+    var submissions: [UUID] = []
+    var fileCalls = 0
+    var pages = 0
+    var libraryCalls = 0
+
+    init(_ threads: [MailThread]) { items = threads }
+    func setThreads(_ threads: [MailThread]) { items = threads }
+    func goOffline(_ value: Bool) { offline = value }
+    func fail(page: Int?) { failPage = page }
+    func rejectChange(to id: ThreadID?) { reject = id }
+    func loseResponse() { dropConfirmation = true }
+    private func check() throws { if offline { throw URLError(.notConnectedToInternet) } }
+
+    func manifest(limit: Int, extra: [ThreadID]) throws -> Manifest {
+        try check()
+        return makeManifest(Array(items.prefix(limit)))
+    }
+
+    func threads(_ ids: [ThreadID]) throws -> [MailThread] {
+        try check()
+        pages += 1
+        if pages == failPage { throw URLError(.networkConnectionLost) }
+        return items.filter { ids.contains($0.id) }
+    }
+
+    func list(_ query: ListQuery) throws -> MailPage {
+        try check()
+        return MailPage(threads: makeManifest(items).threads, hasMore: false)
+    }
+
+    func library() throws -> Library {
+        try check()
+        libraryCalls += 1
+        return Library(
+            version: "1", start: "", end: "", contacts: [], calendars: [], events: [], categories: [],
+            notes: [], todos: [])
+    }
+
+    func change(_ change: MailChange) throws -> MailThread? {
+        try check()
+        if reject == change.thread { throw MailError.server(409, "Review this thread.") }
+        changes.append(change)
+        guard let index = items.firstIndex(where: { $0.id == change.thread }) else { return nil }
+        let thread = items[index].applying([PendingChange(change: change, subject: "")])
+        if thread.messages.isEmpty {
+            items.remove(at: index)
+            return nil
+        }
+        let updated = MailThread(id: thread.id, version: UUID().uuidString, messages: thread.messages)
+        items[index] = updated
+        return updated
+    }
+
+    func submit(_ mail: OutgoingMail) throws -> Delivery {
+        try check()
+        submissions.append(mail.id)
+        if dropConfirmation {
+            dropConfirmation = false
+            throw URLError(.networkConnectionLost)
+        }
+        return Delivery(id: mail.id, status: .queued, sendAt: 5000)
+    }
+
+    func delivery(_ ids: [UUID]) throws -> [Delivery] {
+        try check()
+        return ids.map { Delivery(id: $0, status: .sent, sendAt: nil) }
+    }
+
+    func undo(_ id: UUID) throws -> Delivery {
+        try check()
+        return Delivery(id: id, status: .draft, sendAt: nil)
+    }
+
+    func attachment(_ file: FileRequest) throws -> Data {
+        try check()
+        fileCalls += 1
+        return Data("hello".utf8)
+    }
+}

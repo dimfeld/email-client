@@ -1,0 +1,200 @@
+import Foundation
+
+struct ServerAddress: Codable, Sendable {
+    let url: URL
+    let token: String
+
+    init(address: String, token: String) throws {
+        let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: raw),
+            let host = parts.host?.lowercased(), !host.isEmpty,
+            parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+            let url = parts.url
+        else { throw MailError.invalidAddress }
+        let local = ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)
+        guard parts.scheme?.lowercased() == "https" || (parts.scheme?.lowercased() == "http" && local)
+        else { throw MailError.invalidAddress }
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw MailError.invalidToken
+        }
+        self.url = url
+        self.token = token
+    }
+}
+
+struct Connection: Codable, Sendable {
+    let address: ServerAddress
+    let serverId: String
+}
+
+enum MailError: LocalizedError, Equatable {
+    case invalidAddress, invalidToken, wrongServer, invalidResponse, invalidQuery
+    case server(Int, String)
+    case missingThread, unavailableFile, busy, offline, pendingWork
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidAddress: "Enter the HTTPS server address. HTTP is available on localhost only."
+        case .invalidToken: "Enter the token from the server settings."
+        case .wrongServer:
+            "This database differs from the one you connected to. Check the address before you reconnect."
+        case .invalidResponse: "Check the server address and the version of Email Check."
+        case .invalidQuery: "Check the search terms, quotes and dates."
+        case .server(_, let reason): reason
+        case .missingThread: "This conversation is no longer available."
+        case .unavailableFile: "This attachment is unavailable. Refresh the conversation and try again."
+        case .busy: "A sync is in progress. Try again when it finishes."
+        case .offline: "Turn off Work Offline to connect to the server."
+        case .pendingWork: "Wait for the pending changes to sync, or remove them first."
+        }
+    }
+
+    var needsAttention: Bool {
+        if case .server(let code, _) = self {
+            return (400..<500).contains(code) && ![401, 408, 412, 429].contains(code)
+        }
+        return false
+    }
+}
+
+struct ListQuery: Encodable, Equatable, Sendable {
+    let account: String?
+    let view: String
+    let filter: String
+    let search: String
+    var offset = 0
+    var limit = 50
+
+    init(account: String?, folder: MailFolder, search: String = "") {
+        self.account = account
+        self.search = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.view = self.search.isEmpty ? folder.view : "all"
+        self.filter = self.search.isEmpty ? folder.filter : "all"
+    }
+}
+
+protocol MailService: Sendable {
+    var serverId: String { get }
+    func manifest(limit: Int, extra: [ThreadID]) async throws -> Manifest
+    func threads(_ ids: [ThreadID]) async throws -> [MailThread]
+    func list(_ query: ListQuery) async throws -> MailPage
+    func library() async throws -> Library
+    func change(_ change: MailChange) async throws -> MailThread?
+    func submit(_ mail: OutgoingMail) async throws -> Delivery
+    func delivery(_ ids: [UUID]) async throws -> [Delivery]
+    func undo(_ id: UUID) async throws -> Delivery
+    func attachment(_ file: FileRequest) async throws -> Data
+}
+
+// Keep the bearer token and POST bodies on the configured server.
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? { nil }
+}
+
+struct ServerAPI: MailService {
+    let connection: Connection
+    var serverId: String { connection.serverId }
+
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 25
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    static func connect(_ address: ServerAddress) async throws -> Connection {
+        let initial = ServerAPI(connection: Connection(address: address, serverId: ""))
+        let result = try await initial.manifest(limit: 1, extra: [])
+        guard !result.serverId.isEmpty else { throw MailError.invalidResponse }
+        return Connection(address: address, serverId: result.serverId)
+    }
+
+    private struct Failure: Decodable { let error: String }
+
+    private func request<Body: Encodable>(_ operation: String, _ body: Body) async throws -> Data {
+        let url = connection.address.url.appending(path: "api/v1/" + operation)
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + connection.address.token, forHTTPHeaderField: "Authorization")
+        if !serverId.isEmpty {
+            request.setValue(serverId, forHTTPHeaderField: "X-Email-Check-Server")
+        }
+        request.httpBody = try JSONEncoder().encode(body)
+        let (bytes, response) = try await Self.session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw MailError.invalidResponse }
+        if http.statusCode == 412 { throw MailError.wrongServer }
+        guard http.statusCode == 200 else {
+            let failure = try? JSONDecoder().decode(Failure.self, from: bytes)
+            throw MailError.server(
+                http.statusCode,
+                failure?.error ?? "Server error \(http.statusCode). Check the address and server settings.")
+        }
+        let type = operation == "attachment" ? "application/octet-stream" : "application/json"
+        guard http.mimeType == type else { throw MailError.invalidResponse }
+        return bytes
+    }
+
+    private func post<Body: Encodable, Result: Decodable>(_ operation: String, _ body: Body) async throws
+        -> Result
+    {
+        let data = try await request(operation, body)
+        do { return try JSONDecoder().decode(Result.self, from: data) } catch {
+            throw MailError.invalidResponse
+        }
+    }
+
+    func manifest(limit: Int, extra: [ThreadID]) async throws -> Manifest {
+        struct Input: Encodable {
+            let limit: Int
+            let extra: [ThreadID]
+        }
+        let manifest: Manifest = try await post("manifest", Input(limit: limit, extra: extra))
+        guard serverId.isEmpty || serverId == manifest.serverId else { throw MailError.wrongServer }
+        return manifest
+    }
+
+    func threads(_ ids: [ThreadID]) async throws -> [MailThread] {
+        struct Page: Decodable { let threads: [MailThread] }
+        let page: Page = try await post("threads", ["ids": ids])
+        return page.threads
+    }
+
+    func list(_ query: ListQuery) async throws -> MailPage {
+        try await post("list", query)
+    }
+
+    func library() async throws -> Library {
+        try await post("library", [String: String]())
+    }
+
+    func change(_ change: MailChange) async throws -> MailThread? {
+        struct Response: Decodable { let thread: MailThread? }
+        let result: Response = try await post("change", change)
+        return result.thread
+    }
+
+    func submit(_ mail: OutgoingMail) async throws -> Delivery {
+        try await post("submit", mail)
+    }
+
+    func delivery(_ ids: [UUID]) async throws -> [Delivery] {
+        struct Status: Decodable { let deliveries: [Delivery] }
+        let status: Status = try await post("delivery", ["ids": ids])
+        return status.deliveries
+    }
+
+    func undo(_ id: UUID) async throws -> Delivery {
+        try await post("undo", ["id": id])
+    }
+
+    func attachment(_ file: FileRequest) async throws -> Data {
+        try await request("attachment", file)
+    }
+}

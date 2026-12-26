@@ -1,0 +1,366 @@
+import Foundation
+
+struct CacheInfo: Codable, Sendable {
+    let serverId: String
+    var accounts: [Account] = []
+    var categories: [MailCategory] = []
+    var lastSync: Date?
+    var extra: [ThreadID] = []
+    var limit = 100
+    var workOffline = false
+
+    mutating func remember(_ ids: [ThreadID]) {
+        var seen = Set<ThreadID>()
+        extra = Array((ids + extra).filter { seen.insert($0).inserted }.prefix(500))
+    }
+}
+
+struct CachedMail: Sendable {
+    var revision = 0
+    var info: CacheInfo
+    var rows: [ThreadID: ThreadSummary] = [:]
+    var library: Library?
+    var pending: [PendingChange] = []
+    var drafts: [LocalDraft] = []
+    var files = Set<FileRequest>()
+    var fileBytes: Int64 = 0
+
+    func list(account: String?, folder: MailFolder) -> [ThreadSummary] {
+        rows.values.filter { (account == nil || $0.id.account == account) && folder.includes($0) }
+            .sorted(by: folder.ordered)
+    }
+}
+
+// Keep summaries in memory. Message bodies, the full-text index, downloaded files and
+// the outbox share one SQLite transaction so a restart cannot lose a queued action.
+actor MailCache {
+    private let db: Database
+    private(set) var state: CachedMail
+
+    init(url: URL, serverId: String) throws {
+        let db = try Database(url: url)
+        try db.script(
+            """
+            CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, data BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS threads(
+              key TEXT PRIMARY KEY, version TEXT NOT NULL, summary BLOB, content BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS files(
+              id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(key) ON DELETE CASCADE,
+              request BLOB NOT NULL, descriptor BLOB NOT NULL, content BLOB NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS byFileThread ON files(thread);
+            \(MailIndex.schema)
+            """)
+        let info = try db.value(CacheInfo.self, for: "info") ?? CacheInfo(serverId: serverId)
+        guard info.serverId == serverId else { throw MailError.wrongServer }
+        try db.save(info, for: "info")
+        var state = CachedMail(info: info)
+        state.pending = try db.value([PendingChange].self, for: "pending") ?? []
+        state.drafts = try db.value([LocalDraft].self, for: "drafts") ?? []
+        state.library = try db.value(Library.self, for: "library")
+        let rows = try db.query("SELECT summary FROM threads WHERE summary IS NOT NULL") {
+            try $0.decode(ThreadSummary.self)
+        }
+        for row in rows { state.rows[row.id] = row }
+        let files = try db.query("SELECT request, length(content) FROM files") {
+            (try $0.decode(FileRequest.self), $0.number(1))
+        }
+        for (request, count) in files {
+            state.files.insert(request)
+            state.fileBytes += count
+        }
+        self.db = db
+        self.state = state
+    }
+
+    private func update(_ write: (inout CachedMail) throws -> Void) throws {
+        var next = state
+        try db.transaction { try write(&next) }
+        next.revision += 1
+        state = next
+    }
+
+    private func original(_ id: ThreadID) throws -> MailThread? {
+        try db.query("SELECT content FROM threads WHERE key = ?", [.text(id.storageKey)]) {
+            try $0.decode(MailThread.self)
+        }.first
+    }
+
+    func thread(_ id: ThreadID) throws -> MailThread? {
+        guard let raw = try original(id) else { return nil }
+        let result = raw.applying(state.pending)
+        return result.messages.isEmpty ? nil : result
+    }
+
+    func search(_ text: String, account: String?) throws -> [ThreadSummary] {
+        let keys = try MailIndex.search(text, account: account, in: db)
+        let rows = Dictionary(uniqueKeysWithValues: state.rows.values.map { ($0.id.storageKey, $0) })
+        return keys.compactMap { rows[$0] }
+    }
+
+    func changed(_ versions: [ThreadVersion]) throws -> [ThreadID] {
+        let saved = try db.query("SELECT key, version FROM threads") { ($0.text(0), $0.text(1)) }
+        let local = Dictionary(uniqueKeysWithValues: saved)
+        return versions.filter { local[$0.id.storageKey] != $0.version }.map(\.id)
+    }
+
+    private func remove(_ id: ThreadID, from next: inout CachedMail) throws {
+        try reconcileFiles(of: id, keeping: [], in: &next)
+        try db.run("DELETE FROM threads WHERE key = ?", [.text(id.storageKey)])
+        next.rows.removeValue(forKey: id)
+    }
+
+    private func store(_ raw: MailThread, in next: inout CachedMail) throws {
+        guard !raw.messages.isEmpty, Set(raw.messages.map(\.id)).count == raw.messages.count else {
+            throw MailError.invalidResponse
+        }
+        let visible = raw.applying(next.pending)
+        let summary = visible.summary
+        let key = Database.Value.text(raw.id.storageKey)
+        try db.run(
+            """
+            INSERT INTO threads(key, version, content) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET version = excluded.version, content = excluded.content
+            """, [key, .text(raw.version), try .encode(raw)])
+        if let summary {
+            try db.run("UPDATE threads SET summary = ? WHERE key = ?", [try .encode(summary), key])
+        } else {
+            try db.run("UPDATE threads SET summary = NULL WHERE key = ?", [key])
+        }
+        next.rows[raw.id] = summary
+        try MailIndex.replace(visible, in: db)
+        try reconcileFiles(of: raw.id, keeping: raw.messages, in: &next)
+    }
+
+    // Save each page before requesting the next one. Missing rows were deleted on
+    // the server between the manifest and the request for the corresponding bodies.
+    func accept(_ page: [MailThread], requested: [ThreadID]) throws {
+        let ids = Set(page.map(\.id))
+        guard ids.isSubset(of: requested), ids.count == page.count else { throw MailError.invalidResponse }
+        try update { next in
+            for id in requested where !ids.contains(id) { try remove(id, from: &next) }
+            for item in page { try store(item, in: &next) }
+        }
+    }
+
+    func begin(_ manifest: Manifest) throws {
+        guard manifest.serverId == state.info.serverId else { throw MailError.wrongServer }
+        try update { next in
+            next.info.accounts = manifest.accounts
+            next.info.categories = manifest.categories
+            try db.save(next.info, for: "info")
+        }
+    }
+
+    // Never evict the previous working set after a partial or failed refresh.
+    func finish(_ manifest: Manifest, library: Library?) throws {
+        guard manifest.serverId == state.info.serverId else { throw MailError.wrongServer }
+        let keep = Set(manifest.threads.map(\.id))
+        try update { next in
+            if let library {
+                next.library = library
+                try db.save(library, for: "library")
+            }
+            let pending = Set(next.pending.map(\.change.thread))
+            for id in next.rows.keys where !keep.contains(id) && !pending.contains(id) {
+                try remove(id, from: &next)
+            }
+            next.info.extra.removeAll { !keep.contains($0) }
+            next.info.lastSync = Date()
+            try db.save(next.info, for: "info")
+        }
+    }
+
+    func setOptions(limit: Int, workOffline: Bool) throws {
+        try update { next in
+            next.info.limit = min(max(limit, 1), 1000)
+            next.info.workOffline = workOffline
+            try db.save(next.info, for: "info")
+        }
+    }
+
+    func remember(_ ids: [ThreadID]) throws {
+        try update { next in
+            next.info.remember(ids)
+            try db.save(next.info, for: "info")
+        }
+    }
+
+    func enqueue(_ action: MailAction, thread id: ThreadID) throws {
+        guard let raw = try original(id) else { throw MailError.missingThread }
+        guard let item = raw.applying(state.pending).change(action) else { return }
+        try update { next in
+            next.pending.append(item)
+            try db.save(next.pending, for: "pending")
+            try store(raw, in: &next)
+        }
+    }
+
+    func acknowledge(_ change: MailChange, response: MailThread?) throws {
+        guard response == nil || response?.id == change.thread else { throw MailError.invalidResponse }
+        try update { next in
+            next.pending.removeAll { $0.id == change.id }
+            try db.save(next.pending, for: "pending")
+            if let response {
+                try store(response, in: &next)
+                next.info.remember([response.id])
+                try db.save(next.info, for: "info")
+            } else {
+                try remove(change.thread, from: &next)
+            }
+        }
+    }
+
+    func markChange(_ id: UUID, error: String?) throws {
+        guard let index = state.pending.firstIndex(where: { $0.id == id }) else { return }
+        try update { next in
+            next.pending[index].error = error
+            try db.save(next.pending, for: "pending")
+        }
+    }
+
+    func discardChange(_ change: MailChange) throws {
+        try update { next in
+            next.pending.removeAll { $0.id == change.id }
+            try db.save(next.pending, for: "pending")
+            if let raw = try original(change.thread) {
+                try store(raw, in: &next)
+            }
+        }
+    }
+
+    private func editDrafts(_ edit: (inout [LocalDraft]) throws -> Void) throws {
+        try update { next in
+            try edit(&next.drafts)
+            next.drafts.sort { $0.updatedAt > $1.updatedAt }
+            try db.save(next.drafts, for: "drafts")
+        }
+    }
+
+    func saveDraft(_ mail: OutgoingMail, send: Bool) throws {
+        try editDrafts { drafts in
+            if let previous = drafts.first(where: { $0.id == mail.id }), !previous.canEdit {
+                throw MailError.busy
+            }
+            drafts.removeAll { $0.id == mail.id }
+            drafts.append(LocalDraft(mail: mail, status: send ? .waiting : .editing))
+        }
+    }
+
+    func discardDraft(_ id: UUID) throws {
+        try editDrafts { drafts in
+            drafts.removeAll {
+                $0.id == id && ($0.canEdit || [.draft, .failed, .uncertain].contains($0.status))
+            }
+        }
+    }
+
+    func cancelWaiting(_ id: UUID) throws {
+        try editDrafts { drafts in
+            guard let index = drafts.firstIndex(where: { $0.id == id && $0.status == .waiting }) else {
+                throw MailError.busy
+            }
+            drafts[index].status = .editing
+        }
+    }
+
+    func claim(_ id: UUID) throws -> OutgoingMail? {
+        guard let i = state.drafts.firstIndex(where: { $0.id == id && $0.needsSubmission }) else {
+            return nil
+        }
+        try editDrafts { $0[i].status = .submitting }
+        return state.drafts[i].mail
+    }
+
+    func reject(_ id: UUID, reason: String) throws {
+        guard let i = state.drafts.firstIndex(where: { $0.id == id }) else { return }
+        try editDrafts { drafts in
+            drafts[i].status = .editing
+            drafts[i].error = reason
+        }
+    }
+
+    func record(_ deliveries: [Delivery]) throws {
+        try editDrafts { drafts in
+            for delivery in deliveries {
+                guard let index = drafts.firstIndex(where: { $0.id == delivery.id }) else { continue }
+                switch delivery.status {
+                case .sent: drafts.remove(at: index)
+                case .editing, .submitting, .waiting: throw MailError.invalidResponse
+                default:
+                    drafts[index].status = delivery.status
+                    drafts[index].sendAt = delivery.sendAt
+                    drafts[index].error = nil
+                }
+            }
+        }
+    }
+
+    private func reconcileFiles(of id: ThreadID, keeping messages: [Message], in next: inout CachedMail)
+        throws
+    {
+        guard !next.files.isEmpty else { return }
+        let saved = try db.query(
+            "SELECT request, descriptor, length(content) FROM files WHERE thread = ?", [.text(id.storageKey)]
+        ) { (try $0.decode(FileRequest.self), try $0.decode(Attachment.self, 1), $0.number(2)) }
+        for (request, descriptor, size) in saved {
+            let message = messages.first { $0.id == request.message }
+            if message?.attachments.contains(descriptor) != true {
+                try db.run("DELETE FROM files WHERE id = ?", [.number(Int64(request.id))])
+                next.files.remove(request)
+                next.fileBytes -= size
+            }
+        }
+    }
+
+    func saveFile(_ content: Data, request: FileRequest, for id: ThreadID, descriptor: Attachment) throws {
+        let message = try original(id)?.messages.first { $0.id == request.message }
+        guard request.account == id.account, request.id == descriptor.id,
+            message?.attachments.contains(descriptor) == true
+        else { throw MailError.unavailableFile }
+        if state.files.contains(request) { return }
+        try update { next in
+            try db.run(
+                "INSERT INTO files(id, thread, request, descriptor, content) VALUES (?, ?, ?, ?, ?)",
+                [
+                    .number(Int64(request.id)), .text(id.storageKey), try .encode(request),
+                    try .encode(descriptor), .bytes(content),
+                ])
+            next.files.insert(request)
+            next.fileBytes += Int64(content.count)
+            next.info.remember([id])
+            try db.save(next.info, for: "info")
+        }
+    }
+
+    func file(_ request: FileRequest) throws -> Data? {
+        guard state.files.contains(request) else { return nil }
+        return try db.query("SELECT content FROM files WHERE id = ?", [.number(Int64(request.id))]) {
+            $0.bytes(0)
+        }.first
+    }
+
+    func clearFiles() throws {
+        try update { next in
+            try db.run("DELETE FROM files")
+            next.files.removeAll()
+            next.fileBytes = 0
+        }
+    }
+
+    func clearMail() throws {
+        guard state.pending.isEmpty else { throw MailError.pendingWork }
+        try update { next in
+            try db.run("DELETE FROM threads")
+            try db.run("DELETE FROM state WHERE key = 'library'")
+            next.rows.removeAll()
+            next.library = nil
+            next.info.extra.removeAll()
+            next.info.lastSync = nil
+            next.files.removeAll()
+            next.fileBytes = 0
+            try db.save(next.info, for: "info")
+        }
+    }
+}
