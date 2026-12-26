@@ -62,7 +62,8 @@ actor FixtureService: MailService {
 
     func manifest(limit: Int, extra: [ThreadID]) throws -> Manifest {
         try check()
-        return makeManifest(Array(items.prefix(limit)))
+        let recent = Array(items.prefix(limit))
+        return makeManifest(recent + items.dropFirst(limit).filter { extra.contains($0.id) })
     }
 
     func threads(_ ids: [ThreadID]) throws -> [MailThread] {

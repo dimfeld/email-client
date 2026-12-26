@@ -63,7 +63,8 @@ final class MailNavigation {
         Task {
             await box.change(action, thread: row.id)
             if selected == row.id, search.isEmpty,
-                let updated = box.state.rows[row.id], folder?.includes(updated) == false
+                let updated = box.state.rows[row.id],
+                folder?.includes(updated, pinned: box.state.info.pinned) == false
             {
                 selected = nil
             }
@@ -80,6 +81,7 @@ extension MailFolder {
         case .pending: "Needs Classification"
         case .starred: "Starred"
         case .snoozed: "Snoozed"
+        case .pinned: "Pinned"
         case .sent: "Sent"
         case .all: "All Mail"
         case .category(let id): info.categories.first { $0.id == id }?.name ?? "Category"
@@ -94,6 +96,7 @@ extension MailFolder {
         case .pending: "questionmark.folder"
         case .starred: "star"
         case .snoozed: "clock"
+        case .pinned: "pin"
         case .sent: "paperplane"
         case .all: "tray.full"
         case .category: "tag"
@@ -125,6 +128,11 @@ struct MailWindow: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }) {
+                SendBanner(draft: draft)
+            }
+        }
         .onChange(of: navigation.account) {
             navigation.selected = nil
             navigation.search = ""
@@ -196,13 +204,14 @@ private struct Sidebar: View {
                 folder(.important)
                 folder(.useful)
                 folder(.starred)
+                folder(.pinned)
                 folder(.snoozed)
                 folder(.sent)
                 Button {
                     nav.panel = .drafts
                 } label: {
                     Label("Drafts", systemImage: "doc.badge.clock")
-                }.badge(box.state.drafts.count)
+                }.buttonStyle(.plain).badge(box.state.drafts.count)
                 folder(.all)
             }
             Section("Categories", isExpanded: $showCategories) {
@@ -217,7 +226,7 @@ private struct Sidebar: View {
                         nav.panel = .organizer(section)
                     } label: {
                         Label(section.rawValue, systemImage: section.symbol)
-                    }
+                    }.buttonStyle(.plain)
                 }
             }
         }
@@ -249,11 +258,60 @@ private struct Sidebar: View {
 
     private func folder(_ type: MailFolder) -> some View {
         let count = box.state.rows.values.lazy.filter { row in
-            (nav.account == nil || nav.account == row.id.account) && row.unread && type.includes(row)
+            (nav.account == nil || nav.account == row.id.account) && row.unread
+                && type.includes(row, pinned: box.state.info.pinned)
         }.count
         return NavigationLink(value: type) {
             Label(type.title(in: box.state.info), systemImage: type.symbol)
         }.badge(count)
+    }
+}
+
+// The list is offscreen after a reply on a phone. Keep Undo visible on the reader, too.
+private struct SendBanner: View {
+    let draft: LocalDraft
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
+    @State private var undoing = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                nav.panel = .drafts
+            } label: {
+                Label(draft.status.title, systemImage: "paperplane")
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            if draft.status == .queued, let time = draft.sendAt {
+                let end = Date(milliseconds: time)
+                TimelineView(.periodic(from: Date(), by: 1)) { context in
+                    if context.date < end {
+                        Text("\(Int(ceil(end.timeIntervalSince(context.date))))s")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Time left to undo")
+                    }
+                }.fixedSize()
+            }
+            Spacer(minLength: 0)
+            Button("Undo Send") {
+                undoing = true
+                Task {
+                    await box.undoSend(draft)
+                    undoing = false
+                }
+            }
+            .disabled(undoing || (draft.status == .queued && box.state.info.workOffline))
+            .fontWeight(.semibold)
+            .buttonStyle(.bordered)
+        }
+        .font(.callout)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 630)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
     }
 }
 
@@ -264,14 +322,6 @@ struct SyncBar: View {
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }) {
-                HStack {
-                    Label(draft.status.title, systemImage: "paperplane").lineLimit(1)
-                    Spacer()
-                    Button("Undo Send") { Task { await box.undoSend(draft) } }
-                        .fontWeight(.semibold)
-                }.padding(.horizontal).padding(.top, 10)
-            }
             HStack(spacing: 8) {
                 if box.busy { ProgressView().controlSize(.small) }
                 Button {

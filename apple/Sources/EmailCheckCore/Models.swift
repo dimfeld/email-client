@@ -148,7 +148,7 @@ struct ThreadSummary: Identifiable, Codable, Sendable {
 }
 
 enum MailFolder: Hashable, Sendable {
-    case inbox, important, useful, pending, starred, sent, snoozed, all
+    case inbox, important, useful, pending, starred, sent, snoozed, pinned, all
     case category(String)
 
     var view: String {
@@ -156,7 +156,7 @@ enum MailFolder: Hashable, Sendable {
         case .starred: "starred"
         case .sent: "sent"
         case .snoozed: "snoozed"
-        case .all: "all"
+        case .all, .pinned: "all"
         default: "inbox"
         }
     }
@@ -171,7 +171,7 @@ enum MailFolder: Hashable, Sendable {
         }
     }
 
-    func includes(_ thread: ThreadSummary) -> Bool {
+    func includes(_ thread: ThreadSummary, pinned: Set<ThreadID>) -> Bool {
         switch self {
         case .inbox: thread.inbox
         case .important: thread.inbox && thread.important
@@ -180,6 +180,7 @@ enum MailFolder: Hashable, Sendable {
         case .starred: thread.starred
         case .sent: thread.labels.contains("SENT")
         case .snoozed: thread.wakeDate != nil
+        case .pinned: pinned.contains(thread.id)
         case .all: true
         case .category(let id): thread.inbox && thread.categories.contains(id)
         }

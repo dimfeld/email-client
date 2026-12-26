@@ -16,7 +16,7 @@ struct ConversationList: View {
     private var filtering: Bool { !query.search.isEmpty }
 
     private var moreMail: Bool {
-        hasMore && !box.state.info.workOffline
+        hasMore && (filtering || folder != .pinned) && !box.state.info.workOffline
             && box.state.info.accounts.contains {
                 (nav.account == nil || $0.email == nav.account) && $0.hasOlder != false
             }
@@ -176,6 +176,11 @@ struct ConversationList: View {
             ContentUnavailableView(
                 "No Accounts", systemImage: "person.crop.circle.badge.plus",
                 description: Text("Connect a Google account in the web app."))
+        } else if folder == .pinned {
+            ContentUnavailableView(
+                "No Pinned Conversations", systemImage: "pin",
+                description: Text(
+                    "Choose Pin for Offline Use in a conversation menu to keep older mail on this device."))
         } else if box.offline {
             ContentUnavailableView(
                 "No Saved Mail", systemImage: "wifi.slash",
@@ -252,6 +257,10 @@ private struct ConversationRow: View {
                         Text("\(row.messageCount)").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 2)
+                    if box.state.info.pinned.contains(row.id) {
+                        Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel("Pinned for offline use")
+                    }
                     if row.hasAttachments {
                         Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
                     }
@@ -338,10 +347,22 @@ struct ChangeButton: View {
 
 struct ConversationActions: View {
     let row: ThreadSummary
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
 
     var body: some View {
         ChangeButton(action: row.unread ? .markRead : .markUnread, row: row)
         ChangeButton(action: row.starred ? .unstar : .star, row: row)
+        let pinned = box.state.info.pinned.contains(row.id)
+        Button(pinned ? "Unpin" : "Pin for Offline Use", systemImage: pinned ? "pin.slash" : "pin") {
+            Task {
+                await box.setPinned(row.id, pinned: !pinned)
+                if nav.folder == .pinned && nav.selected == row.id && !box.state.info.pinned.contains(row.id)
+                {
+                    nav.selected = nil
+                }
+            }
+        }
         if row.inbox || row.canReturnToInbox {
             ChangeButton(action: row.inbox ? .archive : .unarchive, row: row)
         }

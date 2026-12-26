@@ -31,7 +31,7 @@ struct Connection: Codable, Sendable {
 enum MailError: LocalizedError, Equatable {
     case invalidAddress, invalidToken, wrongServer, invalidResponse, invalidQuery
     case server(Int, String)
-    case missingThread, unavailableFile, busy, offline, pendingWork
+    case missingThread, unavailableFile, busy, offline, pendingWork, pinLimit
 
     var errorDescription: String? {
         switch self {
@@ -47,6 +47,7 @@ enum MailError: LocalizedError, Equatable {
         case .busy: "A sync is in progress. Try again when it finishes."
         case .offline: "Turn off Work Offline to connect to the server."
         case .pendingWork: "Wait for the pending changes to sync, or remove them first."
+        case .pinLimit: "You can pin up to \(CacheInfo.extraLimit) conversations. Unpin one to make room."
         }
     }
 

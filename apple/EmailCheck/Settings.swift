@@ -77,6 +77,7 @@ struct ServerSettings: View {
                     }
                     .disabled(box.busy)
                     LabeledContent("Saved conversations", value: "\(box.state.rows.count)")
+                    LabeledContent("Pinned for offline use", value: "\(box.state.info.pinned.count)")
                     LabeledContent(
                         "Attachments",
                         value: ByteCountFormatter.string(
@@ -89,7 +90,7 @@ struct ServerSettings: View {
                     Text("On This Device")
                 } footer: {
                     Text(
-                        "The app saves recent Inbox, Sent, Starred, Snoozed and All Mail conversations for each account. Open an attachment to keep a copy offline. Changes to the limit apply at the next sync."
+                        "The app saves recent Inbox, Sent, Starred, Snoozed and All Mail conversations for each account. Pin a conversation to keep it even after it leaves these lists. Open an attachment to download it. Changes to the limit apply at the next sync."
                     )
                 }
                 Section("Server") {
@@ -122,7 +123,7 @@ struct ServerSettings: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .confirmationDialog(
-                "Clear saved mail, files, contacts, calendar, notes and to-dos on this device?",
+                "Clear saved mail, pins, files, contacts, calendar, notes and to-dos on this device?",
                 isPresented: $clear, titleVisibility: .visible
             ) {
                 Button("Clear Saved Data", role: .destructive) {

@@ -137,3 +137,71 @@ import Testing
         try await reopened.saveFile(Data(), request: request, for: thread.id, descriptor: file)
     }
 }
+
+@Test func pinnedThreadsTakePriorityOverOlderPagesAndSurviveRacingSync() async throws {
+    let disk = TemporaryCache()
+    let cache = try disk.open()
+    let thread = makeThread()
+    try await cache.accept([thread], requested: [thread.id])
+    let extras = await cache.state.info.requestedExtras
+    try await cache.setPinned(thread.id, pinned: true)
+    let older = (0..<550).map { ThreadID(account: primary, key: "older-\($0)") }
+    try await cache.remember(older + [thread.id])
+    let info = await cache.state.info
+    #expect(info.requestedExtras.count == 500)
+    #expect(Set(info.requestedExtras).count == 500)
+    #expect(info.requestedExtras.first == thread.id)
+    try await cache.finish(makeManifest([]), library: nil, requestedExtras: extras)
+    let restored = try disk.open()
+    #expect(await restored.state.list(account: nil, folder: .pinned).first?.id == thread.id)
+    #expect(await restored.state.list(account: secondary, folder: .pinned).isEmpty)
+    try await restored.setPinned(thread.id, pinned: false)
+    #expect(await restored.state.list(account: nil, folder: .pinned).isEmpty)
+    #expect(try await restored.thread(thread.id) != nil)
+    try await restored.setPinned(thread.id, pinned: true)
+    try await restored.finish(makeManifest([]), library: nil)
+    #expect(await restored.state.info.pinned.isEmpty)
+    #expect(try await restored.thread(thread.id) == nil)
+}
+
+@Test func clearingTheCacheReclaimsSpaceAndPreservesDrafts() async throws {
+    let disk = TemporaryCache()
+    let cache = try disk.open()
+    let thread = makeThread()
+    let request = FileRequest(account: primary, message: thread.messages[0].id, id: file.id)
+    try await cache.accept([thread], requested: [thread.id])
+    try await cache.setPinned(thread.id, pinned: true)
+    try await cache.saveFile(
+        Data(repeating: 1, count: 2_000_000), request: request, for: thread.id, descriptor: file)
+    try await cache.saveDraft(OutgoingMail(account: primary, to: secondary), send: false)
+    try await cache.clearFiles()
+    let files = try FileManager.default.contentsOfDirectory(
+        at: disk.folder, includingPropertiesForKeys: [.fileSizeKey])
+    let size = try files.reduce(0) { $0 + (try $1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+    #expect(size < 500_000)
+    #expect(try await cache.file(request) == nil)
+    #expect(await cache.state.info.pinned == [thread.id])
+    try await cache.saveFile(Data(), request: request, for: thread.id, descriptor: file)
+    #expect(try await cache.file(request) == Data())
+    try await cache.clearMail()
+    let restored = try disk.open()
+    #expect(await restored.state.info.pinned.isEmpty)
+    #expect(await restored.state.info.extra.isEmpty)
+    #expect(await restored.state.drafts.count == 1)
+    #expect(await restored.state.rows.isEmpty)
+    #expect(try await restored.search("meeting", account: nil).isEmpty)
+}
+
+@Test func delayedDeliveryResponseCannotRequeueAnUndoneDraft() async throws {
+    let disk = TemporaryCache()
+    let cache = try disk.open()
+    let message = OutgoingMail(account: primary, to: secondary)
+    try await cache.saveDraft(message, send: true)
+    _ = try await cache.claim(message.id)
+    let queued = Delivery(id: message.id, status: .queued, sendAt: 100)
+    try await cache.record([queued])
+    try await cache.record([Delivery(id: message.id, status: .draft, sendAt: nil)])
+    try await cache.record([queued])
+    let restored = try disk.open()
+    #expect(await restored.state.drafts.first?.status == .draft)
+}

@@ -81,6 +81,12 @@ final class Database {
         guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else { throw failure() }
     }
 
+    // A DELETE frees pages for SQLite to reuse. Return the space to the device
+    // when the user explicitly clears downloads, outside the write transaction.
+    func compact() throws {
+        try script("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
     func transaction<T>(_ body: () throws -> T) throws -> T {
         try script("BEGIN IMMEDIATE")
         do {
@@ -113,8 +119,12 @@ final class Database {
             case .number(let number):
                 result = sqlite3_bind_int64(prepared, index, number)
             case .bytes(let data):
-                result = data.withUnsafeBytes { buffer in
-                    sqlite3_bind_blob(prepared, index, buffer.baseAddress, Int32(buffer.count), transient)
+                if data.isEmpty {
+                    result = sqlite3_bind_zeroblob(prepared, index, 0)
+                } else {
+                    result = data.withUnsafeBytes { buffer in
+                        sqlite3_bind_blob(prepared, index, buffer.baseAddress, Int32(buffer.count), transient)
+                    }
                 }
             }
             guard result == SQLITE_OK else { throw failure() }

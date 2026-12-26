@@ -68,7 +68,8 @@ final class Mailbox {
                 try checkActive()
                 progress = "Checking mail"
                 let info = state.info
-                let manifest = try await service.manifest(limit: info.limit, extra: info.extra)
+                let extras = info.requestedExtras
+                let manifest = try await service.manifest(limit: info.limit, extra: extras)
                 try checkActive()
                 try await cache.begin(manifest)
                 connectionError = nil
@@ -81,7 +82,7 @@ final class Mailbox {
                     library = try await service.library()
                 }
                 try checkActive()
-                try await cache.finish(manifest, library: library)
+                try await cache.finish(manifest, library: library, requestedExtras: extras)
             } catch is CancellationError {
                 return
             } catch {
@@ -193,6 +194,13 @@ final class Mailbox {
         } catch { alert = error.localizedDescription }
     }
 
+    func setPinned(_ id: ThreadID, pinned: Bool) async {
+        do {
+            try await cache.setPinned(id, pinned: pinned)
+            await reload()
+        } catch { alert = error.localizedDescription }
+    }
+
     func review(_ item: PendingChange, discard: Bool) async {
         do {
             guard !busy else { throw MailError.busy }
@@ -252,7 +260,12 @@ final class Mailbox {
 
     func clear(filesOnly: Bool) async throws {
         guard !busy else { throw MailError.busy }
-        if filesOnly { try await cache.clearFiles() } else { try await cache.clearMail() }
+        do {
+            if filesOnly { try await cache.clearFiles() } else { try await cache.clearMail() }
+        } catch {
+            await reload()
+            throw error
+        }
         await reload()
     }
 }

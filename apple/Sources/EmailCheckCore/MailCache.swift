@@ -6,12 +6,32 @@ struct CacheInfo: Codable, Sendable {
     var categories: [MailCategory] = []
     var lastSync: Date?
     var extra: [ThreadID] = []
+    private var pinnedIDs: Set<ThreadID>?
     var limit = 100
     var workOffline = false
+    static let extraLimit = 500
+
+    init(serverId: String) {
+        self.serverId = serverId
+    }
+
+    var pinned: Set<ThreadID> {
+        get { pinnedIDs ?? [] }
+        set { pinnedIDs = newValue }
+    }
+
+    // Reserve the start of the server's extra window for explicit offline pins.
+    var requestedExtras: [ThreadID] { Array(pinned) + extra }
 
     mutating func remember(_ ids: [ThreadID]) {
-        var seen = Set<ThreadID>()
-        extra = Array((ids + extra).filter { seen.insert($0).inserted }.prefix(500))
+        var seen = pinned
+        extra = Array(
+            (ids + extra).filter { seen.insert($0).inserted }.prefix(Self.extraLimit - pinned.count))
+    }
+
+    mutating func forget(_ id: ThreadID) {
+        extra.removeAll { $0 == id }
+        pinned.remove(id)
     }
 }
 
@@ -26,8 +46,10 @@ struct CachedMail: Sendable {
     var fileBytes: Int64 = 0
 
     func list(account: String?, folder: MailFolder) -> [ThreadSummary] {
-        rows.values.filter { (account == nil || $0.id.account == account) && folder.includes($0) }
-            .sorted(by: folder.ordered)
+        rows.values.filter {
+            (account == nil || $0.id.account == account) && folder.includes($0, pinned: info.pinned)
+        }
+        .sorted(by: folder.ordered)
     }
 }
 
@@ -109,6 +131,7 @@ actor MailCache {
         try reconcileFiles(of: id, keeping: [], in: &next)
         try db.run("DELETE FROM threads WHERE key = ?", [.text(id.storageKey)])
         next.rows.removeValue(forKey: id)
+        next.info.forget(id)
     }
 
     private func store(_ raw: MailThread, in next: inout CachedMail) throws {
@@ -141,6 +164,7 @@ actor MailCache {
         try update { next in
             for id in requested where !ids.contains(id) { try remove(id, from: &next) }
             for item in page { try store(item, in: &next) }
+            if ids.count != requested.count { try db.save(next.info, for: "info") }
         }
     }
 
@@ -154,9 +178,13 @@ actor MailCache {
     }
 
     // Never evict the previous working set after a partial or failed refresh.
-    func finish(_ manifest: Manifest, library: Library?) throws {
+    func finish(_ manifest: Manifest, library: Library?, requestedExtras: [ThreadID]? = nil) throws {
         guard manifest.serverId == state.info.serverId else { throw MailError.wrongServer }
-        let keep = Set(manifest.threads.map(\.id))
+        var keep = Set(manifest.threads.map(\.id))
+        // An attachment download or a pin can finish while the manifest is in flight.
+        // A missing ID indicates deletion only if the server was asked about it.
+        let requested = Set(requestedExtras ?? state.info.requestedExtras)
+        keep.formUnion(state.info.requestedExtras.filter { !requested.contains($0) })
         try update { next in
             if let library {
                 next.library = library
@@ -167,6 +195,7 @@ actor MailCache {
                 try remove(id, from: &next)
             }
             next.info.extra.removeAll { !keep.contains($0) }
+            next.info.pinned.formIntersection(keep)
             next.info.lastSync = Date()
             try db.save(next.info, for: "info")
         }
@@ -183,6 +212,22 @@ actor MailCache {
     func remember(_ ids: [ThreadID]) throws {
         try update { next in
             next.info.remember(ids)
+            try db.save(next.info, for: "info")
+        }
+    }
+
+    func setPinned(_ id: ThreadID, pinned: Bool) throws {
+        guard state.rows[id] != nil else { throw MailError.missingThread }
+        guard state.info.pinned.contains(id) != pinned else { return }
+        try update { next in
+            if pinned {
+                guard next.info.pinned.count < CacheInfo.extraLimit else { throw MailError.pinLimit }
+                next.info.pinned.insert(id)
+                next.info.remember([])
+            } else {
+                next.info.pinned.remove(id)
+                next.info.remember([id])
+            }
             try db.save(next.info, for: "info")
         }
     }
@@ -205,10 +250,10 @@ actor MailCache {
             if let response {
                 try store(response, in: &next)
                 next.info.remember([response.id])
-                try db.save(next.info, for: "info")
             } else {
                 try remove(change.thread, from: &next)
             }
+            try db.save(next.info, for: "info")
         }
     }
 
@@ -269,8 +314,9 @@ actor MailCache {
         guard let i = state.drafts.firstIndex(where: { $0.id == id && $0.needsSubmission }) else {
             return nil
         }
+        let mail = state.drafts[i].mail
         try editDrafts { $0[i].status = .submitting }
-        return state.drafts[i].mail
+        return mail
     }
 
     func reject(_ id: UUID, reason: String) throws {
@@ -285,6 +331,8 @@ actor MailCache {
         try editDrafts { drafts in
             for delivery in deliveries {
                 guard let index = drafts.firstIndex(where: { $0.id == delivery.id }) else { continue }
+                // An older status request can arrive after Undo Send has restored a draft.
+                guard ![.editing, .draft, .waiting].contains(drafts[index].status) else { continue }
                 switch delivery.status {
                 case .sent: drafts.remove(at: index)
                 case .editing, .submitting, .waiting: throw MailError.invalidResponse
@@ -347,6 +395,7 @@ actor MailCache {
             next.files.removeAll()
             next.fileBytes = 0
         }
+        try db.compact()
     }
 
     func clearMail() throws {
@@ -357,10 +406,12 @@ actor MailCache {
             next.rows.removeAll()
             next.library = nil
             next.info.extra.removeAll()
+            next.info.pinned.removeAll()
             next.info.lastSync = nil
             next.files.removeAll()
             next.fileBytes = 0
             try db.save(next.info, for: "info")
         }
+        try db.compact()
     }
 }

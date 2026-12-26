@@ -152,3 +152,26 @@ struct SyncTests {
         #expect(await service.submissions.count == 2)
     }
 }
+
+@Test @MainActor func pinKeepsAnOlderThreadAndItsFileUntilServerDeletion() async throws {
+    let disk = TemporaryCache()
+    let old = makeThread()
+    let new = makeThread("new")
+    let service = FixtureService([old])
+    let box = try await Mailbox(cache: disk.open(), service: service)
+    await box.refresh()
+    _ = try await box.attachment(file, message: old.messages[0].id, in: old.id)
+    await box.setPinned(old.id, pinned: true)
+    try await box.cache.setOptions(limit: 1, workOffline: false)
+    let reopened = try await Mailbox(cache: disk.open(), service: service)
+    await service.setThreads([new, old])
+    await reopened.refresh()
+    #expect(reopened.state.rows.count == 2)
+    #expect(reopened.state.list(account: nil, folder: .pinned).first?.id == old.id)
+    #expect(reopened.state.fileBytes == 5)
+    await service.setThreads([new])
+    await reopened.refresh()
+    #expect(reopened.state.rows.count == 1)
+    #expect(reopened.state.info.pinned.isEmpty)
+    #expect(reopened.state.fileBytes == 0)
+}
