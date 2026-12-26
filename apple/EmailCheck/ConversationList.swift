@@ -87,6 +87,14 @@ struct ConversationList: View {
             }
         }
         .listStyle(.plain)
+        #if os(macOS)
+            .onDeleteCommand {
+                guard nav.panel == nil, box.alert == nil, let id = nav.selected,
+                    let row = box.state.rows[id]
+                else { return }
+                nav.perform(.delete, on: row, in: box)
+            }
+        #endif
         .onChange(of: rows.map(\.id), initial: true) { _, ids in nav.order = ids }
         .onChange(of: filter) {
             if let id = nav.selected, let row = box.state.rows[id], !filter.includes(row) {
