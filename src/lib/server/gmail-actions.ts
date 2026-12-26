@@ -15,6 +15,7 @@ export type GmailMessageAction =
   | 'unarchive'
   | 'undelete'
   | 'markRead'
+  | 'markUnread'
   | 'star'
   | 'unstar'
   | 'markImportant'
@@ -24,6 +25,7 @@ export const labelChanges = {
   archive: { removeLabelIds: ['INBOX'] },
   unarchive: { addLabelIds: ['INBOX'] },
   markRead: { removeLabelIds: ['UNREAD'] },
+  markUnread: { addLabelIds: ['UNREAD'] },
   star: { addLabelIds: ['STARRED'] },
   unstar: { removeLabelIds: ['STARRED'] },
   markImportant: { addLabelIds: ['IMPORTANT'] },

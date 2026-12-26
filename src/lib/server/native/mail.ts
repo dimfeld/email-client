@@ -1,0 +1,207 @@
+import type { DatabaseSync } from 'node:sqlite';
+import sanitizeHtml from 'sanitize-html';
+import { addDays } from '$lib/calendar';
+import { splitQuotedReply } from '$lib/quoted-reply';
+import {
+  getThreadEmails,
+  listAccounts,
+  listCalendarEventsBetween,
+  listCalendars,
+  listCategories,
+  listContacts,
+} from '../db';
+import { DraftError, replyRecipients } from '../composer';
+import { emailBodyText } from '../email-search';
+import { listMail, type MailListQuery } from '../mail-list';
+import { listNotes } from '../notes';
+import { listPimCategories } from '../pim-categories';
+import { listTodos } from '../todos';
+import type { StoredEmail } from '../types';
+import { nativeState } from './schema';
+
+export type ThreadID = { account: string; key: string };
+
+// Hold a read transaction only while reading local rows. A version and its body
+// must come from the same snapshot, even if an import is running.
+export function snapshot<T>(db: DatabaseSync, read: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const result = read();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function threadLookup(db: DatabaseSync) {
+  const statement = db.prepare(`SELECT t.latest_email_id, t.native_revision, s.wake_at
+    FROM threads t LEFT JOIN snoozes s ON s.account_email = t.account_email
+      AND s.thread_key = t.thread_key
+    WHERE t.account_email = ? AND t.thread_key = ?`);
+  return (id: ThreadID) => {
+    const row = statement.get(id.account, id.key);
+    if (!row) return null;
+    const wakeAt = row.wake_at == null ? null : Number(row.wake_at);
+    return {
+      id,
+      wakeAt,
+      latest: Number(row.latest_email_id),
+      version: String(row.native_revision) + '/' + (wakeAt ?? ''),
+    };
+  };
+}
+
+/** One window per account and mailbox. An active account must not displace a quiet one. */
+export function mailManifest(db: DatabaseSync, limit: number, extra: ThreadID[]) {
+  const accounts = listAccounts(db).map(({ email, displayName, alias, enabled, refreshToken }) => ({
+    email,
+    displayName,
+    alias,
+    connected: Boolean(enabled && refreshToken),
+  }));
+  const byLabel = db.prepare(`SELECT thread_key FROM thread_labels
+    WHERE account_email = ? AND label = ?
+    ORDER BY latest_sort_time DESC, latest_email_id DESC LIMIT ?`);
+  const recent = db.prepare(`SELECT thread_key FROM threads WHERE account_email = ?
+    ORDER BY latest_sort_time DESC, latest_email_id DESC LIMIT ?`);
+  const snoozed = db.prepare(`SELECT thread_key FROM snoozes WHERE account_email = ?
+    ORDER BY wake_at LIMIT ?`);
+  const lookup = threadLookup(db);
+  const threads: { id: ThreadID; version: string }[] = [];
+  const seen = new Set<string>();
+  function add(id: ThreadID) {
+    const key = JSON.stringify([id.account, id.key]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const row = lookup(id);
+    if (row) threads.push({ id, version: row.version });
+  }
+  for (const { email } of accounts) {
+    for (const row of [
+      ...byLabel.all(email, 'INBOX', limit),
+      ...byLabel.all(email, 'STARRED', limit),
+      ...snoozed.all(email, limit),
+      ...byLabel.all(email, 'SENT', limit),
+      ...recent.all(email, limit),
+    ])
+      add({ account: email, key: String(row.thread_key) });
+  }
+  for (const id of extra) add(id);
+  const { serverId, libraryVersion } = nativeState(db);
+  return { serverId, libraryVersion, accounts, categories: listCategories(db), threads };
+}
+
+export function mailPage(db: DatabaseSync, input: MailListQuery) {
+  const page = listMail(db, input);
+  const lookup = threadLookup(db);
+  return {
+    threads: page.emails.map((mail) => {
+      const id = { account: mail.accountEmail, key: mail.threadKey! };
+      return { id, version: lookup(id)!.version };
+    }),
+    hasMore: page.hasMore,
+  };
+}
+
+// Keep paragraph breaks and link destinations in HTML-only mail. A device
+// never needs a web view or a request to the sender's image server.
+function readableBody(email: StoredEmail) {
+  if (email.bodyText.trim()) return email.bodyText;
+  const html = sanitizeHtml(email.bodyHtml ?? '', {
+    allowedTags: ['a', 'br', 'p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'hr'],
+    allowedAttributes: { a: ['href'] },
+    allowedSchemes: ['https', 'http', 'mailto'],
+    allowProtocolRelative: false,
+  });
+  return emailBodyText(
+    '',
+    html
+      .replace(/<a href="((?:https?:\/\/|mailto:)[^"]*)">([\s\S]*?)<\/a>/gi, '$2 ($1)')
+      .replace(/<br\s*\/?>|<hr\s*\/?>|<\/(?:p|div|li|tr|h[1-4])>/gi, '\n')
+  )
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function nativeMessage(email: StoredEmail, accounts: { email: string }[]) {
+  let reply = { to: '', cc: '' };
+  try {
+    reply = replyRecipients(email, accounts, true);
+  } catch (error) {
+    // A malformed address must not prevent the rest of the mailbox from syncing.
+    if (!(error instanceof DraftError)) throw error;
+  }
+  const { latest, quotedContext } = splitQuotedReply(readableBody(email));
+  return {
+    id: email.gmailId,
+    from: email.fromAddress,
+    to: email.toAddresses,
+    cc: email.headers?.cc ?? '',
+    replyTo: reply.to,
+    replyCc: reply.cc,
+    subject: email.subject,
+    sentAt: email.sortTime,
+    snippet: email.snippet,
+    body: latest || quotedContext,
+    quote: latest ? quotedContext : '',
+    truncated: email.bodyTruncated,
+    labels: email.labels.filter((label) =>
+      ['INBOX', 'STARRED', 'UNREAD', 'SENT', 'IMPORTANT', 'DRAFT'].includes(label)
+    ),
+    category: email.category,
+    importance: email.importance,
+    classificationFailed: Boolean(email.classificationError),
+    actionItems: email.actionItems,
+    reminders: email.reminders,
+    attachments: (email.attachments ?? []).map(({ id, filename, size, mimeType }) => ({
+      id,
+      filename,
+      size,
+      mimeType,
+    })),
+  };
+}
+
+export function readThreads(db: DatabaseSync, ids: ThreadID[]) {
+  const accounts = listAccounts(db);
+  const lookup = threadLookup(db);
+  return ids.flatMap((id) => {
+    const row = lookup(id);
+    if (!row) return [];
+    const messages = getThreadEmails(db, row.latest, id.account).map((email) =>
+      nativeMessage(email, accounts)
+    );
+    return [{ id, version: row.version, wakeAt: row.wakeAt, messages }];
+  });
+}
+
+export function readLibrary(db: DatabaseSync) {
+  const { day, libraryVersion } = nativeState(db);
+  const start = addDays(day, -14);
+  const end = addDays(day, 61);
+  return {
+    version: libraryVersion,
+    start,
+    end,
+    contacts: listContacts(db).map(
+      ({ accountEmail, resourceName, displayName, emails, phones, organization }) => ({
+        accountEmail,
+        resourceName,
+        displayName,
+        emails,
+        phones,
+        organization,
+      })
+    ),
+    calendars: listCalendars(db),
+    events: listCalendarEventsBetween(db, start, end).filter(
+      (event) => event.status !== 'cancelled'
+    ),
+    categories: listPimCategories(db),
+    notes: listNotes(db),
+    todos: listTodos(db),
+  };
+}

@@ -1,16 +1,17 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { emailSummaryFromRow } from './db';
-import { parseSearchQuery } from './email-search';
+import { addFolderFilter, parseSearchQuery } from './email-search';
 import type { EmailSummary } from './types';
 
 export type MailFilter = string;
-export type MailView = 'inbox' | 'sent' | 'snoozed';
+export type MailView = 'inbox' | 'sent' | 'snoozed' | 'starred' | 'all';
 export type MailListQuery = {
   account?: string;
   view?: MailView;
   search: string;
   filter: MailFilter;
   limit: number;
+  offset?: number;
 };
 export type MailList = {
   emails: EmailSummary[];
@@ -56,6 +57,8 @@ function searchCandidates(search: string, account?: string) {
         `email_search_address(e.${field === 'from' ? 'from_address' : 'to_addresses'}, ?) = 1`
       );
       params.push(value);
+    } else if (field === 'in') {
+      addFolderFilter(where, params, value);
     } else {
       where.push(`e.sort_time ${field === 'after' ? '>=' : '<'} ?`);
       params.push(Date.parse(`${value}T00:00:00Z`));
@@ -71,7 +74,7 @@ function searchCandidates(search: string, account?: string) {
 
 export function listMail(database: DatabaseSync, query: MailListQuery): MailList {
   const view = query.view ?? 'inbox';
-  const label = view === 'sent' ? 'SENT' : 'INBOX';
+  const label = view === 'sent' ? 'SENT' : view === 'starred' ? 'STARRED' : 'INBOX';
   const filter = membership(query.filter, view);
   const accountWhere = query.account ? 'AND t.account_email = ?' : '';
   const accountParams = query.account ? [query.account] : [];
@@ -90,8 +93,13 @@ export function listMail(database: DatabaseSync, query: MailListQuery): MailList
         t.latest_sort_time FROM ranked r
       JOIN threads t ON t.account_email = r.account_email AND t.thread_key = r.thread_key
       WHERE r.position = 1 AND ${filter.sql}
-      ORDER BY r.rank, t.latest_sort_time DESC LIMIT ?`;
+      ORDER BY r.rank, t.latest_sort_time DESC, t.latest_email_id DESC LIMIT ?`;
     params = [...search.params, ...filter.params, query.limit + 1];
+  } else if (view === 'all') {
+    candidateSql = `SELECT t.account_email, t.thread_key, t.latest_email_id,
+      t.latest_email_id AS preview_id, t.latest_sort_time FROM threads t
+      WHERE 1 ${accountWhere} ORDER BY t.latest_sort_time DESC, t.latest_email_id DESC LIMIT ?`;
+    params = [...accountParams, query.limit + 1];
   } else if (view === 'snoozed') {
     // The snooze that ends first is first.
     candidateSql = `SELECT t.account_email, t.thread_key, t.latest_email_id,
@@ -126,7 +134,9 @@ export function listMail(database: DatabaseSync, query: MailListQuery): MailList
       params = [label, ...accountParams, query.limit + 1];
     }
   }
-  const candidates = database.prepare(candidateSql).all(...params) as {
+  const candidates = database
+    .prepare(candidateSql + ' OFFSET ?')
+    .all(...params, query.offset ?? 0) as {
     account_email: string;
     thread_key: string;
     latest_email_id: number;

@@ -140,6 +140,16 @@ export type EmailSource = {
   orderBy: string;
 };
 
+export function addFolderFilter(where: string[], params: SQLInputValue[], value: string) {
+  const folder = value.toLowerCase();
+  if (folder === 'archive')
+    where.push('e.in_inbox = 0 AND e.is_sent = 0 AND instr(e.labels_json, \'"DRAFT"\') = 0');
+  else if (folder !== 'all') {
+    where.push('instr(e.labels_json, ?) > 0');
+    params.push(JSON.stringify(folder.toUpperCase()));
+  }
+}
+
 /** Returns null when the query has no searchable terms. */
 export function searchEmailSource(query: string, account?: string): EmailSource | null {
   const parsed = parseSearchQuery(query);
@@ -161,13 +171,7 @@ export function searchEmailSource(query: string, account?: string): EmailSource 
       );
       params.push(value);
     } else if (field === 'in') {
-      const folder = value.toLowerCase();
-      if (folder === 'archive')
-        where.push('e.in_inbox = 0 AND e.is_sent = 0 AND instr(e.labels_json, \'"DRAFT"\') = 0');
-      else if (folder !== 'all') {
-        where.push('instr(e.labels_json, ?) > 0');
-        params.push(JSON.stringify(folder.toUpperCase()));
-      }
+      addFolderFilter(where, params, value);
     } else {
       where.push(`email_search_date(e.message_date) ${field === 'after' ? '>=' : '<'} ?`);
       params.push(Date.parse(`${value}T00:00:00Z`));

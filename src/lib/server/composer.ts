@@ -19,7 +19,7 @@ export class DraftError extends Error {
   }
 }
 const editable = ['draft', 'failed'];
-const escapeHtml = (value: string) =>
+export const escapeHtml = (value: string) =>
   value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -208,9 +208,39 @@ async function forwardAttachments(
     result.push(...(await forwardAttachments(account, gmailId, child, request)));
   return result;
 }
+/** Use the same recipients for a cached reply and a reply in the web app. */
+export function replyRecipients(
+  source: NonNullable<ReturnType<typeof getEmail>>,
+  accounts: { email: string }[],
+  replyAll: boolean
+) {
+  const own = new Set(accounts.map((item) => item.email.toLowerCase()));
+  const target = parseRecipients(source.headers?.['reply-to'] || source.fromAddress);
+  const sentBySelf = target.every((item) => own.has(item.address.toLowerCase()));
+  const primary = sentBySelf ? parseRecipients(source.toAddresses) : target;
+  const seen = new Set<string>();
+  const unique = (items: ReturnType<typeof parseRecipients>) =>
+    items.filter((item) => {
+      const key = item.address.toLowerCase();
+      if (own.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  const to = formatAddresses(unique(primary));
+  const cc = replyAll
+    ? formatAddresses(
+        unique([
+          ...parseRecipients(source.toAddresses),
+          ...parseRecipients(source.headers?.cc ?? ''),
+        ])
+      )
+    : '';
+  return { to, cc };
+}
+
 export async function createDraft(
   database: DatabaseSync,
-  input: { mode: ComposeMode; account?: string; sourceEmailId?: number },
+  input: { mode: ComposeMode; account?: string; sourceEmailId?: number; id?: string },
   request = googleApiRequest,
   persist = true
 ): Promise<Draft> {
@@ -253,26 +283,7 @@ export async function createDraft(
         ? source.subject
         : `Fwd: ${source.subject}`;
     if (replying) {
-      const own = new Set(accounts.map((item) => item.email.toLowerCase()));
-      const target = parseRecipients(source.headers?.['reply-to'] || source.fromAddress);
-      const sentBySelf = target.every((item) => own.has(item.address.toLowerCase()));
-      const primary = sentBySelf ? parseRecipients(source.toAddresses) : target;
-      const seen = new Set<string>();
-      const unique = (items: ReturnType<typeof parseRecipients>) =>
-        items.filter((item) => {
-          const key = item.address.toLowerCase();
-          if (own.has(key) || seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-      to = formatAddresses(unique(primary));
-      if (input.mode === 'replyAll')
-        cc = formatAddresses(
-          unique([
-            ...parseRecipients(source.toAddresses),
-            ...parseRecipients(source.headers?.cc ?? ''),
-          ])
-        );
+      ({ to, cc } = replyRecipients(source, accounts, input.mode === 'replyAll'));
     }
     const quote =
       source.bodyText ||
@@ -290,7 +301,7 @@ export async function createDraft(
       : escapeHtml(quote).replaceAll('\n', '<br>');
     html = `<p></p><p>${escapeHtml(heading).replaceAll('\n', '<br>')}</p><blockquote>${quotedHtml}</blockquote>`;
   }
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const now = new Date().toISOString();
   if (!persist) {
     return {

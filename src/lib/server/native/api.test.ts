@@ -1,0 +1,329 @@
+import { afterEach, beforeEach, expect, it } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  createDatabase,
+  getEmailRowId,
+  markDeleted,
+  replaceContacts,
+  saveClassification,
+  upsertAccount,
+  upsertEmails,
+} from '../db';
+import { getDraft, sendNextDraft } from '../composer';
+import type { googleApiRequest } from '../google-api';
+import { createNote } from '../notes';
+import { createTodo } from '../todos';
+import { handleNativeRequest } from './api';
+import { mailManifest, readThreads } from './mail';
+import { installNativeSync } from './schema';
+
+let db: DatabaseSync;
+const account = 'one@example.com',
+  second = 'two@example.com';
+const id = { account, key: 't:thread' };
+const original = {
+  id: 'original',
+  threadId: 'thread',
+  labels: ['INBOX', 'UNREAD'],
+  date: '2026-12-01T04:00:00Z',
+  subject: 'Owner approval',
+  from: 'Sender <a@example.com>',
+  to: account,
+  headers: {
+    'message-id': '<message@example.com>',
+    'reply-to': 'r@example.com',
+    cc: second + ', b@example.com',
+    private: 'hidden',
+  },
+  bodyHtml:
+    '<style>p{color:red}</style><p>Review <a href="https://example.com">it</a></p><img src="https://tracking.invalid/pixel">',
+};
+let serverId: string;
+let calls: string[];
+let google: typeof googleApiRequest;
+const token = 'unit-test-only';
+
+function api(
+  operation: string,
+  body: unknown = {},
+  options: { authorization?: string; server?: string; token?: string } = {}
+) {
+  return handleNativeRequest(
+    new Request('http://localhost/api/v1/' + operation, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: options.authorization ?? 'Bearer ' + token,
+        'x-email-check-server': options.server ?? serverId,
+      },
+      body: JSON.stringify(body),
+    }),
+    operation,
+    { database: db, token: options.token ?? token, google, wakeOutbox: () => {} }
+  );
+}
+
+beforeEach(() => {
+  db = createDatabase(':memory:');
+  upsertAccount(db, {
+    email: account,
+    refreshToken: 'private-refresh',
+    subscription: 'private-subscription',
+  });
+  upsertEmails(db, account, [original]);
+  upsertEmails(db, second, [{ ...original, subject: 'Private to account two' }]);
+  installNativeSync(db);
+  serverId = mailManifest(db, 1, []).serverId;
+  calls = [];
+  google = (async (_account, url) => {
+    calls.push(url);
+    return {};
+  }) as typeof googleApiRequest;
+});
+afterEach(() => db.close());
+
+it('disables the API by default, authenticates before reading mail and binds operations to one database', async () => {
+  expect((await api('manifest', {}, { token: '' })).status).toBe(404);
+  for (const operation of [
+    'manifest',
+    'threads',
+    'library',
+    'attachment',
+    'list',
+    'change',
+    'submit',
+    'delivery',
+    'undo',
+  ]) {
+    const denied = await api(operation, {}, { authorization: 'Bearer wrong' });
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get('cache-control')).toContain('no-store');
+    expect(await denied.text()).not.toContain(account);
+    expect((await api(operation, {}, { server: 'different' })).status).toBe(412);
+  }
+  expect((await api('threads', { ids: [id] }, { server: '' })).status).toBe(412);
+  expect((await api('manifest', { limit: 1001 })).status).toBe(400);
+  expect((await api('threads', { ids: Array(26).fill(id) })).status).toBe(400);
+  expect((await api('unknown')).status).toBe(404);
+  expect(calls).toHaveLength(0);
+});
+
+it('keeps a window per folder and account and returns only safe, complete message fields', async () => {
+  upsertEmails(db, account, [
+    {
+      id: 'sent',
+      threadId: 'thread',
+      date: '2026-12-02T00:00:00Z',
+      labels: ['SENT'],
+      bodyText: 'Thanks\n\n> old',
+    },
+    { id: 'star', labels: ['STARRED'] },
+    { id: 'recent', date: '2026-12-19T00:00:00Z', labels: ['INBOX'] },
+    { id: 'gone', labels: ['TRASH'] },
+    { id: 'old', date: '2020-01-01T00:00:00Z', labels: [] },
+  ]);
+  const response = await api('manifest', { limit: 1 }, { server: '' });
+  expect(response.status).toBe(200);
+  const manifest = await response.text();
+  expect(manifest).not.toContain('private-');
+  expect(manifest).not.toContain('Review');
+  expect(manifest).toContain('m:star');
+  expect(manifest).toContain('m:recent');
+  expect(manifest).not.toContain('m:old');
+  expect(manifest).not.toContain('m:gone');
+  expect(
+    mailManifest(db, 1, [{ account, key: 'm:old' }]).threads.some((item) => item.id.key === 'm:old')
+  ).toBeTrue();
+  const threads = await (
+    await api('threads', { ids: [id, { account: second, key: id.key }] })
+  ).json();
+  expect(threads.threads[0].messages.map((item: { id: string }) => item.id)).toEqual([
+    'original',
+    'sent',
+  ]);
+  expect(threads.threads[0].messages[0]).toMatchObject({
+    replyTo: 'r@example.com',
+    replyCc: 'b@example.com',
+    body: 'Review it (https://example.com)',
+  });
+  expect(threads.threads[0].messages[1]).toMatchObject({ body: 'Thanks', quote: '> old' });
+  expect(threads.threads[1].messages[0].subject).toBe('Private to account two');
+  expect(JSON.stringify(threads)).not.toContain('tracking.invalid');
+  expect(JSON.stringify(threads)).not.toContain('hidden');
+});
+
+it('invalidates exactly the affected thread when a body, member, classification, snooze or attachment changes', () => {
+  const version = () =>
+    mailManifest(db, 5, []).threads.find((item) => item.id.account === account)!.version;
+  const before = version();
+  upsertEmails(db, account, [{ ...original, bodyHtml: '<p>Edited</p>' }]);
+  const edited = version();
+  expect(edited).not.toBe(before);
+  saveClassification(db, account, original.id, {
+    category: 'action',
+    importance: 'important',
+    hasActionItem: false,
+    actionItemProbability: 0,
+    hasReminder: false,
+    reminderProbability: 0,
+    model: 'test',
+    categoryConfidence: 1,
+    importanceConfidence: null,
+    categoryProbabilities: {},
+    importanceProbabilities: {},
+  });
+  const classified = version();
+  expect(classified).not.toBe(edited);
+  const messageId = getEmailRowId(db, account, original.id)!;
+  db.prepare(
+    `INSERT INTO email_attachments(email_id, part_id, filename, mime_type,created_at) VALUES (?, '1','file.pdf','application/pdf','today')`
+  ).run(messageId);
+  const attached = version();
+  expect(attached).not.toBe(classified);
+  db.prepare(
+    `INSERT INTO snoozes(account_email,thread_key,email_ids_json,wake_at,created_at) VALUES (?, ?, '[]', 100, 'today')`
+  ).run(account, id.key);
+  expect(version()).not.toBe(attached);
+  const other = readThreads(db, [{ account: second, key: id.key }])[0];
+  expect(other.version).toBe(before);
+  markDeleted(db, account, [original.id]);
+  expect(mailManifest(db, 5, [id]).threads).toEqual([{ id: other.id, version: other.version }]);
+});
+
+it('supports pages, archived search, folder queries and search errors', async () => {
+  upsertEmails(db, account, [
+    { id: 'other', subject: 'Approval for event', labels: [], date: '2026-11-30T00:00:00Z' },
+  ]);
+  const page = async (extra = {}) =>
+    (await api('list', { account, view: 'all', limit: 1, ...extra })).json();
+  expect((await page()).hasMore).toBeTrue();
+  expect((await page({ offset: 1 })).threads[0].id.key).toBe('m:other');
+  expect((await page({ search: 'approval in:archive' })).threads[0].id.key).toBe('m:other');
+  expect((await api('list', { view: 'inbox', search: '"unfinished' })).status).toBe(400);
+});
+
+it('refreshes the offline address book, notes and reminders after changes', async () => {
+  const version = () => mailManifest(db, 1, []).libraryVersion;
+  const before = version();
+  replaceContacts(db, account, [
+    { resourceName: 'one', emails: [second], phones: [], displayName: 'Tess', organization: null },
+  ]);
+  const afterContact = version();
+  expect(afterContact).not.toBe(before);
+  createNote(db, { title: 'Test note' });
+  createTodo(db, { title: 'Test reminder' });
+  const library = await (await api('library')).json();
+  expect(library.version).not.toBe(afterContact);
+  expect(library.contacts[0].emails).toEqual([second]);
+  expect(library.notes[0].title).toBe('Test note');
+  expect(library.todos[0].title).toBe('Test reminder');
+});
+
+it('scopes a queued action to the messages present offline and ignores a replay after another device acts', async () => {
+  const command = { id: randomUUID(), thread: id, messages: ['original'], action: 'archive' };
+  upsertEmails(db, account, [{ id: 'late', threadId: 'thread', labels: ['INBOX'] }]);
+  expect((await api('change', { ...command, messages: ['original', 'missing'] })).status).toBe(409);
+  expect(calls).toHaveLength(0);
+  expect((await api('change', command)).status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toEndWith('/original/modify');
+  const thread = readThreads(db, [id])[0];
+  expect(thread.messages.find((item) => item.id === 'late')!.labels).toContain('INBOX');
+  expect(readThreads(db, [{ ...id, account: second }])[0].messages[0].labels).toContain('INBOX');
+  upsertEmails(db, account, [original]);
+  expect((await api('change', command)).status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect((await api('change', { ...command, action: 'delete' })).status).toBe(409);
+});
+
+it('retries only unfinished messages after a partial Gmail error', async () => {
+  upsertEmails(db, account, [{ id: 'late', threadId: 'thread', labels: ['INBOX'] }]);
+  const command = {
+    id: randomUUID(),
+    thread: id,
+    messages: ['original', 'late'],
+    action: 'delete',
+  };
+  google = (async (_account, url) => {
+    calls.push(url);
+    if (calls.length === 2) throw new Error('private-google-diagnostics');
+    return {};
+  }) as typeof googleApiRequest;
+  const failed = await api('change', command);
+  expect(failed.status).toBe(502);
+  expect(await failed.text()).not.toContain('private-google-diagnostics');
+  expect(await (await api('change', command)).json()).toEqual({ thread: null });
+  expect(calls.map((url) => url.split('/').at(-2))).toEqual(['original', 'late', 'late']);
+});
+
+it('requires the matching account and message to download an attachment', async () => {
+  upsertEmails(
+    db,
+    account,
+    [
+      {
+        ...original,
+        attachments: [
+          {
+            partId: '1',
+            filename: 'doc.txt',
+            mimeType: 'text/plain',
+            size: 5,
+            inline: false,
+            gmailAttachmentId: 'part',
+          },
+        ],
+      },
+    ],
+    { downloadAttachments: false }
+  );
+  const file = readThreads(db, [id])[0].messages[0].attachments[0];
+  const payload = { account, message: 'original', id: file.id };
+  expect((await api('attachment', { ...payload, account: second })).status).toBe(404);
+  expect((await api('attachment', { ...payload, message: 'missing' })).status).toBe(404);
+  // A removed file streams from Gmail without writing to the server file store.
+  db.prepare("UPDATE email_attachments SET removed_at = 'today' WHERE id = ?").run(file.id);
+  google = (async () => ({
+    data: Buffer.from('hello').toString('base64url'),
+  })) as typeof googleApiRequest;
+  expect(await (await api('attachment', payload)).text()).toBe('hello');
+  markDeleted(db, account, ['original']);
+  expect((await api('attachment', payload)).status).toBe(404);
+});
+
+const message = {
+  account,
+  mode: 'reply',
+  source: 'original',
+  to: 'r@example.com',
+  cc: '',
+  bcc: '',
+  subject: 'Re: Owner approval',
+  text: 'Thank you <team>',
+};
+it('queues a send once, supports undo, and never resends on replay', async () => {
+  const input = { ...message, id: randomUUID() };
+  const submitted = await (await api('submit', input)).json();
+  expect(submitted.status).toBe('queued');
+  expect(await (await api('submit', input)).json()).toEqual(submitted);
+  expect(getDraft(db, input.id).html).toContain('&lt;team&gt;');
+  expect((await api('submit', { ...input, text: 'changed' })).status).toBe(409);
+  expect(await (await api('undo', { id: input.id })).json()).toMatchObject({ status: 'draft' });
+  expect(await (await api('submit', input)).json()).toMatchObject({ status: 'draft' });
+  expect(getDraft(db, input.id).status).toBe('draft');
+  expect(calls).toHaveLength(0);
+});
+
+it('preserves uncertain delivery and does not silently retry Gmail', async () => {
+  const input = { ...message, id: randomUUID() };
+  const submitted = await (await api('submit', input)).json();
+  await sendNextDraft(db, google, submitted.sendAt + 1);
+  expect(await (await api('submit', input)).json()).toMatchObject({ status: 'uncertain' });
+  expect(await (await api('delivery', { ids: [input.id] })).json()).toEqual({
+    deliveries: [{ id: input.id, status: 'uncertain', sendAt: submitted.sendAt }],
+  });
+  expect(calls).toHaveLength(1);
+  expect((await api('submit', { ...input, id: randomUUID(), to: 'bad-address' })).status).toBe(400);
+  expect(db.prepare('SELECT count(*) AS n FROM email_drafts').get()!.n).toBe(1);
+});

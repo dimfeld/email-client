@@ -1,0 +1,184 @@
+import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { z } from 'zod';
+import { UNDO_SEND_SECONDS, type Draft } from '$lib/composer';
+import {
+  createDraft,
+  discardDraft,
+  DraftError,
+  escapeHtml,
+  getDraft,
+  queueDraft,
+  saveDraft,
+  undoQueuedDraft,
+} from '../composer';
+import { getEmailRowId, listAccounts } from '../db';
+import { queueGmailAccountWork } from '../gmail-account-queue';
+import { applyGmailMessageAction, labelChanges } from '../gmail-actions';
+import { googleApiRequest } from '../google-api';
+import { readThreads, snapshot } from './mail';
+
+export class ClientError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+const identifier = z.string().min(1).max(1024);
+export const threadId = z.object({ account: identifier, key: identifier });
+export const operationId = z.string().uuid().toLowerCase();
+export const changeInput = z.object({
+  id: operationId,
+  thread: threadId,
+  messages: z.array(identifier).min(1).max(1000),
+  action: z.enum(['markRead', 'markUnread', 'star', 'unstar', 'archive', 'unarchive', 'delete']),
+});
+
+function connectedAccount(db: DatabaseSync, email: string) {
+  const account = listAccounts(db).find((item) => item.email === email);
+  if (!account?.enabled || !account.refreshToken)
+    throw new ClientError(409, 'Reconnect and enable this account in Email Check on the web.');
+  return account;
+}
+
+// A request may have completed even when the device lost the response.
+// Remember its ID so a retry does not reverse a later change on another device.
+function receipt(db: DatabaseSync, command: { id: string }) {
+  const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex');
+  const previous = db.prepare('SELECT digest FROM native_receipts WHERE id = ?').get(command.id);
+  if (previous && previous.digest !== digest)
+    throw new ClientError(409, 'This request ID is already in use.');
+  return {
+    complete: Boolean(previous),
+    save: () =>
+      db
+        .prepare('INSERT INTO native_receipts (id, digest, completed_at) VALUES (?, ?, ?)')
+        .run(command.id, digest, Date.now()),
+  };
+}
+
+export function changeMail(
+  db: DatabaseSync,
+  command: z.infer<typeof changeInput>,
+  request = googleApiRequest
+) {
+  const { thread, action, messages } = command;
+  return queueGmailAccountWork(thread.account, async () => {
+    const record = receipt(db, command);
+    if (!record.complete) {
+      const account = connectedAccount(db, thread.account);
+      const lookup = db.prepare(`SELECT gmail_id, deleted_at, labels_json FROM emails
+        WHERE account_email = ? AND thread_key = ? AND gmail_id = ?`);
+      // Resolve *all* targets before the first write. Never apply an old action
+      // to a new arrival, a reused row ID, or the same Gmail ID in another account.
+      const targets = [...new Set(messages)].map((id) => {
+        const row = lookup.get(thread.account, thread.key, id);
+        if (!row) throw new ClientError(409, 'This thread changed. Review the pending action.');
+        return row;
+      });
+      for (const row of targets) {
+        if (row.deleted_at != null) continue;
+        if (action !== 'delete') {
+          const labels: string[] = JSON.parse(String(row.labels_json));
+          const change = labelChanges[action];
+          // On partial failure the server has already saved each successful change.
+          if (
+            'addLabelIds' in change
+              ? labels.includes(change.addLabelIds[0])
+              : !labels.includes(change.removeLabelIds[0])
+          )
+            continue;
+        }
+        await applyGmailMessageAction(db, account, String(row.gmail_id), action, request);
+      }
+      record.save();
+    }
+    return snapshot(db, () => ({ thread: readThreads(db, [thread])[0] ?? null }));
+  });
+}
+
+export const submitInput = z.object({
+  id: operationId,
+  account: identifier,
+  mode: z.enum(['new', 'reply', 'replyAll', 'forward']),
+  source: identifier.optional(),
+  to: z.string().max(8192),
+  cc: z.string().max(8192),
+  bcc: z.string().max(8192),
+  subject: z.string().max(4096),
+  text: z.string().max(4_000_000),
+});
+
+function delivery(draft: Draft) {
+  return { id: draft.id, status: draft.status, sendAt: draft.sendAt };
+}
+
+export function submitMail(
+  db: DatabaseSync,
+  command: z.infer<typeof submitInput>,
+  request = googleApiRequest
+) {
+  return queueGmailAccountWork(command.account, async () => {
+    const record = receipt(db, command);
+    if (record.complete) return delivery(getDraft(db, command.id));
+    connectedAccount(db, command.account);
+    const sourceEmailId = command.source
+      ? (getEmailRowId(db, command.account, command.source) ?? undefined)
+      : undefined;
+    if (command.mode !== 'new' && !sourceEmailId)
+      throw new ClientError(409, 'The original email is no longer available.');
+    if (command.mode === 'new' && command.source)
+      throw new ClientError(400, 'A new message cannot have a reply source.');
+
+    // A crash between draft creation and the receipt must never queue a second copy.
+    if (db.prepare('SELECT 1 FROM email_drafts WHERE id = ?').get(command.id))
+      throw new ClientError(
+        409,
+        'Check Drafts and Sent in Email Check on the web before you send again.'
+      );
+    let draft = await createDraft(
+      db,
+      {
+        id: command.id,
+        mode: command.mode,
+        account: command.account,
+        sourceEmailId,
+      },
+      request
+    );
+    try {
+      draft = saveDraft(db, draft.id, draft.version, {
+        accountEmail: command.account,
+        to: command.to,
+        cc: command.cc,
+        bcc: command.bcc,
+        subject: command.subject,
+        text: command.text,
+        html: escapeHtml(command.text).replace(/\r?\n/g, '<br>'),
+      });
+      const queued = await queueDraft(db, draft.id, draft.version, UNDO_SEND_SECONDS);
+      record.save();
+      return delivery(queued);
+    } catch (error) {
+      const current = getDraft(db, draft.id);
+      if (current.status === 'draft' && current.version === draft.version)
+        discardDraft(db, draft.id, draft.version);
+      throw error;
+    }
+  });
+}
+
+export function deliveryStatus(db: DatabaseSync, ids: string[]) {
+  const query = db.prepare(`SELECT d.id, d.status, d.send_at AS sendAt
+      FROM email_drafts d JOIN native_receipts r ON r.id = d.id WHERE d.id = ?`);
+  return { deliveries: ids.flatMap((id) => query.all(id)) };
+}
+
+export function undoSubmission(db: DatabaseSync, id: string) {
+  if (!deliveryStatus(db, [id]).deliveries.length)
+    throw new DraftError('The server has no record of this send.', 404);
+  return delivery(undoQueuedDraft(db, id));
+}

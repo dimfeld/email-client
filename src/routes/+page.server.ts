@@ -59,6 +59,7 @@ async function changeMessage({ request }: RequestEvent, action: GmailMessageActi
       unarchive: 'Message moved back to the inbox.',
       undelete: 'Message restored from Gmail Trash.',
       markRead: 'Message marked as read.',
+      markUnread: 'Message marked as unread.',
       star: 'Thread starred.',
       unstar: 'Thread unstarred.',
       markImportant: 'Message marked as important.',
