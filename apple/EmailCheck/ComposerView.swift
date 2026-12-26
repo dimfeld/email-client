@@ -12,6 +12,7 @@ struct ComposerView: View {
     @State private var importing = false
     @State private var saved = false
     @FocusState private var focused: Field?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(Mailbox.self) private var box
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -41,89 +42,70 @@ struct ComposerView: View {
         return found
     }
 
+    private var confirmation: String {
+        let recipients = [mail.to, mail.cc, mail.bcc].filter { !$0.isEmpty }.joined(separator: ", ")
+        var lines = ["Recipients  \(recipients)"]
+        if let files = mail.files, !files.isEmpty {
+            let size = Int64(files.reduce(0) { $0 + $1.size })
+            let total = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+            lines.append("\(files.count) \(files.count == 1 ? "file" : "files") · \(total)")
+        }
+        if mail.mode == .forward { lines.append("The server includes the original attachments.") }
+        if box.offline { lines.append("The app submits this message when it connects.") }
+        lines.append("You have 10 seconds to undo after the server queues it.")
+        return lines.joined(separator: "\n")
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("From").foregroundStyle(.secondary).fixedSize()
-                    Menu {
-                        Picker("From", selection: $mail.account) {
-                            ForEach(box.state.info.accounts) { account in
-                                Text(account.email).tag(account.email)
-                            }
+            VStack(alignment: .leading, spacing: 6) {
+                #if os(iOS)
+                    // A single scroll view keeps all fields reachable with the keyboard visible.
+                    GeometryReader { space in
+                        ScrollView {
+                            messageFields.frame(minHeight: space.size.height, alignment: .topLeading)
                         }
+                        .scrollDismissesKeyboard(.interactively)
+                    }
+                #else
+                    messageFields
+                #endif
+                HStack {
+                    Button(role: .destructive) {
+                        confirmDiscard = true
                     } label: {
-                        HStack(spacing: 5) {
-                            Text(mail.account).lineLimit(1).truncationMode(.middle)
-                            if mail.mode == .new {
-                                Image(systemName: "chevron.up.chevron.down").font(.caption)
-                            }
-                        }
+                        Text("Discard").mailTapTarget()
                     }
-                    .menuStyle(.borderlessButton)
-                    .disabled(mail.mode != .new)
-                    .layoutPriority(1)
-                    Spacer(minLength: 0)
-                    Button("Cc/Bcc") { showCopies.toggle() }
-                        .buttonStyle(.borderless)
-                        .fixedSize()
-                }
-                Divider()
-                recipient("To", value: $mail.to, field: .to)
-                ForEach(suggestions, id: \.self) { email in
-                    Button(email) {
-                        var addresses = mail.to.components(separatedBy: ",")
-                        addresses[addresses.count - 1] = (addresses.count > 1 ? " " : "") + email
-                        mail.to = addresses.joined(separator: ",")
-                        focused = .subject
-                    }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                }
-                if showCopies {
-                    Divider()
-                    recipient("Cc", value: $mail.cc, field: .cc)
-                    Divider()
-                    recipient("Bcc", value: $mail.bcc, field: .bcc)
-                }
-                Divider()
-                TextField("Subject", text: $mail.subject)
-                    .font(.headline).focused($focused, equals: .subject)
-                    .onSubmit { focused = .text }
-                    .accessibilityIdentifier("subject")
-                Divider()
-                TextEditor(text: $mail.text)
-                    .font(.body)
-                    .focused($focused, equals: .text)
-                    .accessibilityLabel("Message")
-                    .accessibilityIdentifier("messageText")
-                if let files = mail.files, !files.isEmpty {
-                    FileStrip(files: files) { id in
-                        mail.files?.removeAll { $0.id == id }
-                        Task { await autosave() }
-                    }
-                }
-                if mail.mode == .forward {
-                    Label("The server includes the original attachments.", systemImage: "paperclip")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                HStack {
-                    Button("Discard", role: .destructive) { confirmDiscard = true }
-                        .buttonStyle(.borderless)
+                    .buttonStyle(.borderless)
                     Spacer()
-                    Text(saved ? "Saved on this device" : "Local draft")
-                        .font(.caption).foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        Text(saved ? "Saved on this device" : "Local draft")
+                        Text(saved ? "Saved" : "Draft")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                     if importing {
                         ProgressView().controlSize(.small)
                     } else {
-                        Button("Attach Files", systemImage: "paperclip") { choosingFiles = true }
-                            .buttonStyle(.borderless)
-                            .labelStyle(.iconOnly)
-                            .font(.title3)
-                            .help("Attach Files")
-                            .keyboardShortcut("a", modifiers: [.command, .shift])
+                        let count = mail.files?.count ?? 0
+                        Button {
+                            choosingFiles = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "paperclip").font(.title3)
+                                if count > 0 { Text("\(count)").font(.callout.weight(.medium)) }
+                            }
+                            .mailTapTarget()
+                        }
+                        .accessibilityLabel("Attach Files")
+                        .accessibilityValue("\(count) selected")
+                        .buttonStyle(.borderless)
+                        .help("Attach Files")
+                        .keyboardShortcut("a", modifiers: [.command, .shift])
                     }
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
             .textFieldStyle(.plain)
             .navigationTitle(mail.mode == .new ? "New Message" : mail.mode == .forward ? "Forward" : "Reply")
             #if os(iOS)
@@ -161,9 +143,7 @@ struct ComposerView: View {
                 Button(box.offline ? "Send When Online" : "Send") { close(send: true) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(
-                    "Recipients  \([mail.to,mail.cc,mail.bcc].filter{!$0.isEmpty}.joined(separator:", "))\nThe app submits this message when it connects. You have 10 seconds to undo after the server queues it."
-                )
+                Text(confirmation)
             }
             .confirmationDialog(
                 "Discard this local draft?", isPresented: $confirmDiscard, titleVisibility: .visible
@@ -192,6 +172,88 @@ struct ComposerView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive { Task { await autosave() } }
+        }
+    }
+
+    private var messageFields: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if !typeSize.isAccessibilitySize {
+                    Text("From").foregroundStyle(.secondary).fixedSize()
+                }
+                Menu {
+                    Picker("From", selection: $mail.account) {
+                        ForEach(box.state.info.accounts) { account in
+                            Text(account.email).tag(account.email)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(mail.account).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).truncationMode(
+                            .middle)
+                        if mail.mode == .new {
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
+                    }
+                }
+                .accessibilityLabel("From")
+                .accessibilityValue(mail.account)
+                .menuStyle(.borderlessButton)
+                .disabled(mail.mode != .new)
+                .layoutPriority(1)
+                Spacer(minLength: 0)
+                Button {
+                    showCopies.toggle()
+                } label: {
+                    Text("Cc/Bcc").mailTapTarget()
+                }
+                .accessibilityValue(showCopies ? "Shown" : "Hidden")
+                .buttonStyle(.borderless)
+                .fixedSize()
+            }
+            Divider()
+            recipient("To", value: $mail.to, field: .to)
+            ForEach(suggestions, id: \.self) { email in
+                Button {
+                    var addresses = mail.to.components(separatedBy: ",")
+                    addresses[addresses.count - 1] = (addresses.count > 1 ? " " : "") + email
+                    mail.to = addresses.joined(separator: ",")
+                    focused = .subject
+                } label: {
+                    Text(email).lineLimit(1).truncationMode(.middle).mailTapTarget()
+                }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+            }
+            if showCopies {
+                Divider()
+                recipient("Cc", value: $mail.cc, field: .cc)
+                Divider()
+                recipient("Bcc", value: $mail.bcc, field: .bcc)
+            }
+            Divider()
+            TextField("Subject", text: $mail.subject)
+                .font(.headline).focused($focused, equals: .subject)
+                .onSubmit { focused = .text }
+                .accessibilityIdentifier("subject")
+            Divider()
+            if let files = mail.files, !files.isEmpty {
+                FileStrip(files: files) { id in
+                    mail.files?.removeAll { $0.id == id }
+                    Task { await autosave() }
+                }
+            }
+            if mail.mode == .forward {
+                Label("The server includes the original attachments.", systemImage: "paperclip")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            TextEditor(text: $mail.text)
+                .font(.body)
+                .focused($focused, equals: .text)
+                #if os(iOS)
+                    .scrollDisabled(true)
+                    .frame(minHeight: 130)
+                #endif
+                .accessibilityLabel("Message")
+                .accessibilityIdentifier("messageText")
         }
     }
 
@@ -279,7 +341,7 @@ private struct FileStrip: View {
                             remove(file.id)
                         } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                                .frame(width: 36, height: 39).contentShape(Rectangle())
+                                .mailTapTarget()
                         }
                         .accessibilityLabel("Remove \(file.filename)")
                         .buttonStyle(.plain)

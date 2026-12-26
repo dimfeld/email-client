@@ -122,8 +122,13 @@ struct MailWindow: View {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 198, ideal: 238, max: 320)
         } content: {
-            ConversationList()
-                .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
+            ScrollViewReader { reader in
+                ConversationList()
+                    .onChange(of: navigation.selected) { _, id in
+                        if let id { reader.scrollTo(id) }
+                    }
+            }
+            .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
         } detail: {
             if let id = navigation.selected, let row = box.state.rows[id] {
                 Reader(row: row).id(id)
@@ -334,18 +339,31 @@ struct SyncBar: View {
                 Button {
                     nav.panel = .settings
                 } label: {
-                    if let progress = box.progress {
-                        Text(progress)
-                    } else if box.offline {
-                        Label("Offline", systemImage: "wifi.slash").foregroundStyle(.orange)
-                    } else if box.syncWarning != nil {
-                        Label("Sync paused", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                    } else if let last = box.state.info.lastSync {
-                        Label("Synced \(last, style:.time)", systemImage: "checkmark.icloud")
-                    } else {
-                        Text("No saved mail")
-                    }
+                    Group {
+                        if let progress = box.progress {
+                            Text(progress)
+                        } else if box.offline {
+                            Label("Offline", systemImage: "wifi.slash").foregroundStyle(.orange)
+                        } else if box.syncWarning != nil {
+                            Label("Sync paused", systemImage: "exclamationmark.triangle").foregroundStyle(
+                                .orange)
+                        } else if let last = box.state.info.lastSync {
+                            ViewThatFits(in: .horizontal) {
+                                Label("Synced \(last, style: .time)", systemImage: "checkmark.icloud")
+                                Label {
+                                    Text(last, style: .time)
+                                } icon: {
+                                    Image(systemName: "checkmark.icloud")
+                                }
+                                Image(systemName: "checkmark.icloud")
+                            }
+                            .accessibilityLabel("Synced \(last, style: .time)")
+                        } else {
+                            Text("No saved mail")
+                        }
+                    }.mailTapTarget()
                 }
+                .accessibilityHint("Opens settings and sync details")
                 .lineLimit(1)
                 .foregroundStyle(.secondary)
                 Spacer()
@@ -354,17 +372,23 @@ struct SyncBar: View {
                         nav.panel = .changes
                     } label: {
                         let needsReview = box.state.pending.contains { $0.error != nil }
-                        Label(
-                            "\(box.state.pending.count) pending",
-                            systemImage: needsReview ? "exclamationmark.triangle" : "clock"
-                        )
+                        let symbol = needsReview ? "exclamationmark.triangle" : "clock"
+                        ViewThatFits(in: .horizontal) {
+                            Label("\(box.state.pending.count) pending", systemImage: symbol)
+                            Label("\(box.state.pending.count)", systemImage: symbol)
+                        }
+                        .accessibilityLabel("\(box.state.pending.count) pending")
                         .foregroundStyle(needsReview ? Color.orange : Color.accentColor)
+                        .mailTapTarget()
                     }
                 } else if !box.state.drafts.isEmpty {
                     Button {
                         nav.panel = .drafts
                     } label: {
                         Label("\(box.state.drafts.count)", systemImage: "doc.badge.clock")
+                            .accessibilityLabel("Drafts and Outbox")
+                            .accessibilityValue("\(box.state.drafts.count)")
+                            .mailTapTarget()
                     }
                 }
                 #if os(iOS)
@@ -373,7 +397,7 @@ struct SyncBar: View {
                     } label: {
                         Image(systemName: "square.and.pencil")
                             .font(.title3.weight(.medium)).foregroundStyle(Color.accentColor)
-                            .frame(width: 44, height: 44)
+                            .mailTapTarget()
                     }
                     .accessibilityLabel("Compose")
                     .accessibilityIdentifier("compose")

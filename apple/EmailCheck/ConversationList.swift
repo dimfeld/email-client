@@ -244,42 +244,45 @@ struct ConversationList: View {
 
 private struct ConversationRow: View {
     @Environment(Mailbox.self) private var box
+    @Environment(\.dynamicTypeSize) private var typeSize
     let row: ThreadSummary
     let showRecipient: Bool
 
     var body: some View {
         let name = Message.name(showRecipient ? row.to : row.from)
+        let large = typeSize.isAccessibilitySize
+        let details =
+            large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
         HStack(alignment: .top, spacing: 11) {
-            SenderAvatar(name: name, unread: row.unread)
-                .padding(.top, 2)
+            if !large {
+                SenderAvatar(name: name, unread: row.unread)
+                    .padding(.top, 2)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if large && row.unread {
+                        Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                    }
                     Text(showRecipient ? "To \(name)" : name)
                         .font(.headline).fontWeight(row.unread ? .bold : .medium)
-                        .lineLimit(1)
+                        .lineLimit(large ? 2 : 1)
                     if row.messageCount > 1 {
                         Text("\(row.messageCount)").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel("\(row.messageCount) messages")
                     }
                     Spacer(minLength: 2)
-                    if box.state.info.pinned.contains(row.id) {
-                        Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
-                            .accessibilityLabel("Pinned for offline use")
-                    }
-                    if row.hasAttachments {
-                        Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if row.starred {
-                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange)
-                            .accessibilityLabel("Starred")
-                    }
-                    Text(timestamp).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    if !large { indicators }
                 }
-                Text(row.subject).font(.subheadline).fontWeight(row.unread ? .semibold : .regular).lineLimit(
-                    1)
+                if large { indicators }
+                Text(row.subject).font(.subheadline).fontWeight(row.unread ? .semibold : .regular)
+                    .lineLimit(large ? 3 : 1)
                 if !row.snippet.isEmpty {
                     Text(row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
-                HStack(spacing: 6) {
+                details {
                     if let wake = row.wakeDate {
                         Label(wake.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
                             .foregroundStyle(.orange)
@@ -290,7 +293,7 @@ private struct ConversationRow: View {
                             Text(category.name)
                         }.foregroundStyle(row.important ? Color.accentColor : Color.secondary)
                     }
-                    Spacer(minLength: 0)
+                    if !large { Spacer(minLength: 0) }
                     if box.state.info.accounts.count > 1,
                         let account = box.state.info.accounts.first(where: { $0.email == row.id.account })
                     {
@@ -303,11 +306,27 @@ private struct ConversationRow: View {
                 }
                 .padding(.top, 2)
                 .font(.caption.weight(.medium))
-                .lineLimit(1)
+                .lineLimit(large ? 2 : 1)
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(row.unread ? "Unread" : "Read")
+    }
+
+    private var indicators: some View {
+        HStack(spacing: 5) {
+            if box.state.info.pinned.contains(row.id) {
+                Image(systemName: "pin.fill").accessibilityLabel("Pinned for offline use")
+            }
+            if row.hasAttachments {
+                Image(systemName: "paperclip").accessibilityLabel("Attachment")
+            }
+            if row.starred {
+                Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("Starred")
+            }
+            Text(timestamp).fixedSize()
+        }
+        .font(.caption).foregroundStyle(.secondary)
     }
 
     private var timestamp: String {

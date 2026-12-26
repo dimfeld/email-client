@@ -44,6 +44,7 @@ extension Account {
 struct AccountMenu: View {
     @Environment(MailNavigation.self) private var nav
     @Environment(Mailbox.self) private var box
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         @Bindable var nav = nav
@@ -61,7 +62,7 @@ struct AccountMenu: View {
                 account?.label(in: box.state.info.accounts) ?? "All Accounts",
                 systemImage: account == nil ? "person.2.circle" : "person.crop.circle"
             )
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
         }
         .accessibilityLabel("Account")
         .accessibilityValue(account?.email ?? "All Accounts")
@@ -85,7 +86,18 @@ enum QuickFilter: String, CaseIterable {
     }
 }
 
+extension View {
+    func mailTapTarget() -> some View {
+        #if os(iOS)
+            frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        #else
+            self
+        #endif
+    }
+}
+
 struct FilterBar: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var filter: QuickFilter
     let folder: MailFolder
 
@@ -98,13 +110,24 @@ struct FilterBar: View {
     }
 
     var body: some View {
+        if typeSize.isAccessibilitySize {
+            Menu {
+                picker
+            } label: {
+                Label("Filter · \(filter.rawValue)", systemImage: "line.3.horizontal.decrease.circle")
+                    .mailTapTarget()
+            }
+        } else {
+            picker.pickerStyle(.segmented).labelsHidden()
+        }
+    }
+
+    private var picker: some View {
         Picker("Filter saved mail", selection: $filter) {
             ForEach(available, id: \.self) { item in
                 Text(item.rawValue).tag(item)
             }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
         .accessibilityLabel("Filter saved mail")
     }
 }

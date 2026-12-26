@@ -93,7 +93,9 @@ struct Reader: View {
                 thread = saved
                 if !didOpen {
                     didOpen = true
-                    showHistory = !nav.search.isEmpty
+                    showHistory =
+                        !nav.search.isEmpty
+                        || saved.messages.dropLast().contains { $0.labels.contains("UNREAD") }
                     if row.unread
                         && box.state.info.accounts.contains(where: {
                             $0.email == row.id.account && $0.connected
@@ -251,7 +253,7 @@ private struct MessageView: View {
                     ReplyButton(id: id, message: message, mode: .replyAll)
                     ReplyButton(id: id, message: message, mode: .forward)
                 } label: {
-                    Label("Message Actions", systemImage: "ellipsis")
+                    Label("Message Actions", systemImage: "ellipsis").mailTapTarget()
                 }
                 .labelStyle(.iconOnly)
                 .menuStyle(.borderlessButton)
@@ -349,7 +351,11 @@ private struct MessageText: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .task(id: text) { linked = await Self.linkedText(text) }
+            .task(id: text) {
+                linked = nil
+                let formatted = await Self.linkedText(text)
+                if !Task.isCancelled { linked = formatted }
+            }
     }
 
     // No HTML rendering, JavaScript or remote images. Only offer explicit web and mail links.
