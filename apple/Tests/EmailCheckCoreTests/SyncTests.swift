@@ -5,6 +5,23 @@ import Testing
 
 @MainActor
 struct SyncTests {
+    @Test func delayedChangesWaitForUndoAndThenSync() async throws {
+        let disk = TemporaryCache()
+        let thread = makeThread()
+        let service = FixtureService([thread])
+        let cache = try disk.open()
+        try await cache.accept([thread], requested: [thread.id])
+        let item = try #require(await cache.enqueue(.delete, thread: thread.id, notBefore: Date().addingTimeInterval(0.5)))
+        let box = try await Mailbox(cache: cache, service: service)
+        await box.refresh()
+        #expect(await service.changes.isEmpty)
+        #expect(box.state.rows[thread.id] == nil)
+        try await Task.sleep(for: .seconds(0.8))
+        #expect(await service.changes.map(\.action) == [.delete])
+        #expect(try await cache.undoChange(item.id) == false)
+        box.stop()
+    }
+
     @Test func refreshFetchesOnlyChangedBodiesAndPrunesDeletedRows() async throws {
         let disk = TemporaryCache()
         let thread = makeThread()

@@ -8,6 +8,8 @@ final class Mailbox {
     @ObservationIgnored let cache: MailCache
     @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private var stopped = false
+    @ObservationIgnored private var delayedRefresh: Task<Void, Never>?
+    @ObservationIgnored private var delayedDeadline: Date?
 
     private(set) var state: CachedMail
     private(set) var syncing = false
@@ -32,11 +34,13 @@ final class Mailbox {
         let initial = await cache.state
         guard initial.info.serverId == service.serverId else { throw MailError.wrongServer }
         self.state = initial
+        scheduleDelayedRefresh()
     }
 
     private func reload() async {
         let latest = await cache.state
         if latest.revision >= state.revision { state = latest }
+        scheduleDelayedRefresh()
     }
 
     private func checkActive() throws {
@@ -45,7 +49,10 @@ final class Mailbox {
         if state.info.workOffline { throw MailError.offline }
     }
 
-    func stop() { stopped = true }
+    func stop() {
+        stopped = true
+        delayedRefresh?.cancel()
+    }
 
     func refresh() async {
         guard !stopped, !state.info.workOffline else { return }
@@ -115,7 +122,13 @@ final class Mailbox {
         var blocked = Set<ThreadID>()
         for item in state.pending {
             let change = item.change
-            if item.error != nil || blocked.contains(change.thread) {
+            let current = await cache.state.pending.first { $0.id == item.id }
+            guard let current else { continue }
+            if let deadline = current.notBefore, deadline > Date() {
+                blocked.insert(change.thread)
+                continue
+            }
+            if current.error != nil || blocked.contains(change.thread) {
                 blocked.insert(change.thread)
                 continue
             }
@@ -192,6 +205,52 @@ final class Mailbox {
 
     private func scheduleRefresh() {
         Task { await refresh() }
+    }
+
+    private func scheduleDelayedRefresh() {
+        let deadlines = state.pending.compactMap(\.notBefore)
+        if let delayedDeadline, deadlines.contains(delayedDeadline), !stopped, !state.info.workOffline {
+            return
+        }
+        delayedRefresh?.cancel()
+        delayedRefresh = nil
+        delayedDeadline = nil
+        guard !stopped, !state.info.workOffline,
+            let deadline = deadlines.filter({ $0 > Date() }).min()
+        else { return }
+        delayedDeadline = deadline
+        delayedRefresh = Task { [weak self] in
+            let delay = max(0, deadline.timeIntervalSinceNow)
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            self?.delayedRefresh = nil
+            self?.delayedDeadline = nil
+            await self?.refresh()
+        }
+    }
+
+    func undoableChange(_ action: MailAction, thread id: ThreadID) async -> PendingChange? {
+        guard action == .delete || action == .archive else { return nil }
+        do {
+            let item = try await cache.enqueue(action, thread: id, notBefore: Date().addingTimeInterval(8))
+            await reload()
+            scheduleRefresh()
+            return item
+        } catch {
+            alert = error.localizedDescription
+            return nil
+        }
+    }
+
+    func undoChange(_ item: PendingChange) async -> Bool {
+        do {
+            let undone = try await cache.undoChange(item.id)
+            await reload()
+            if !undone { alert = "The undo period has ended." }
+            return undone
+        } catch {
+            alert = error.localizedDescription
+            return false
+        }
     }
 
     func change(_ action: MailAction, thread id: ThreadID, until: Date? = nil) async {

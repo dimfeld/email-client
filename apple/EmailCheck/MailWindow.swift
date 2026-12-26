@@ -47,7 +47,7 @@ final class MailNavigation {
         return order[index + step]
     }
     var panel: Panel?
-    var trash: ThreadSummary?
+    var undoableChange: PendingChange?
     var search = ""
 
     func compose(in box: Mailbox) {
@@ -62,8 +62,13 @@ final class MailNavigation {
             panel = .snooze(row)
             return
         }
-        if action == .delete {
-            trash = row
+        if action == .delete || action == .archive {
+            Task {
+                if let item = await box.undoableChange(action, thread: row.id) {
+                    undoableChange = item
+                    if selected == row.id { selected = nil }
+                }
+            }
             return
         }
         Task {
@@ -140,7 +145,7 @@ struct MailWindow: View {
         }
         .navigationSplitViewStyle(.balanced)
         .onKeyPress(phases: .down) { press in
-            guard press.modifiers.isEmpty, navigation.panel == nil, navigation.trash == nil,
+            guard press.modifiers.isEmpty, navigation.panel == nil,
                 box.alert == nil
             else { return .ignored }
             if press.key == .delete || press.key == .deleteForward {
@@ -172,9 +177,19 @@ struct MailWindow: View {
             return .handled
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }) {
-                SendBanner(draft: draft)
+            VStack(spacing: 0) {
+                if let item = navigation.undoableChange {
+                    ChangeToast(item: item)
+                }
+                if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }) {
+                    SendBanner(draft: draft)
+                }
             }
+        }
+        .task(id: navigation.undoableChange?.id) {
+            guard let item = navigation.undoableChange, let deadline = item.notBefore else { return }
+            do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+            if navigation.undoableChange?.id == item.id { navigation.undoableChange = nil }
         }
         .onChange(of: navigation.account) {
             navigation.selected = nil
@@ -191,19 +206,6 @@ struct MailWindow: View {
         }
         .onChange(of: box.state.info.categories.map(\.id)) { _, ids in
             if case .category(let id) = nav.folder, !ids.contains(id) { nav.folder = .inbox }
-        }
-        .confirmationDialog(
-            "Move “\(nav.trash?.subject ?? "")” to Gmail Trash?",
-            isPresented: Binding(get: { nav.trash != nil }, set: { if !$0 { nav.trash = nil } }),
-            titleVisibility: .visible, presenting: nav.trash
-        ) { row in
-            Button("Move to Trash", role: .destructive) {
-                if nav.selected == row.id { nav.selected = nil }
-                Task { await box.change(.delete, thread: row.id) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { row in
-            Text("This moves \(row.messageCount) messages for \(row.id.account) when the app connects.")
         }
         .sheet(item: $nav.panel) { panel in
             Group {
@@ -253,7 +255,7 @@ struct MailWindow: View {
         Task {
             do {
                 guard let thread = try await box.cache.thread(id), let message = thread.messages.last,
-                    navigation.selected == id, navigation.panel == nil, navigation.trash == nil
+                    navigation.selected == id, navigation.panel == nil
                 else { return }
                 navigation.panel = .compose(OutgoingMail(account: id.account, message: message, mode: mode))
             } catch {
@@ -261,6 +263,35 @@ struct MailWindow: View {
             }
         }
         return .handled
+    }
+}
+
+private struct ChangeToast: View {
+    let item: PendingChange
+    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
+    @State private var undoing = false
+
+    var body: some View {
+        HStack {
+            Text(item.change.action == .delete ? "Moved to Trash" : "Archived")
+            Spacer(minLength: 16)
+            Button("Undo") {
+                undoing = true
+                Task {
+                    if await box.undoChange(item), nav.undoableChange?.id == item.id {
+                        nav.undoableChange = nil
+                    }
+                    undoing = false
+                }
+            }
+            .disabled(undoing)
+        }
+        .padding(12)
+        .frame(maxWidth: 400)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .shadow(radius: 4)
+        .padding(12)
     }
 }
 

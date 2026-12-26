@@ -99,6 +99,23 @@ import Testing
     #expect(try await restored.thread(thread.id)?.messages.count == 1)
 }
 
+@Test func undoableChangesSurviveRestartAndRestoreTheConversation() async throws {
+    for action in [MailAction.archive, .delete] {
+        let disk = TemporaryCache()
+        let cache = try disk.open()
+        let thread = makeThread()
+        try await cache.accept([thread], requested: [thread.id])
+        let item = try #require(await cache.enqueue(action, thread: thread.id, notBefore: Date().addingTimeInterval(60)))
+        let reopened = try disk.open()
+        #expect(await reopened.state.pending.first?.notBefore != nil)
+        #expect(try await reopened.undoChange(item.id))
+        #expect(await reopened.state.pending.isEmpty)
+        #expect(await reopened.state.rows[thread.id]?.inbox == true)
+        #expect(try await reopened.thread(thread.id)?.messages.count == 1)
+        #expect(try await reopened.undoChange(item.id) == false)
+    }
+}
+
 @Test func pageAndSearchUpdatesAreAtomic() async throws {
     let disk = TemporaryCache()
     let cache = try disk.open()

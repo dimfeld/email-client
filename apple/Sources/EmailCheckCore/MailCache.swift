@@ -245,14 +245,26 @@ actor MailCache {
         }
     }
 
-    func enqueue(_ action: MailAction, thread id: ThreadID, until: Date? = nil) throws {
+    @discardableResult
+    func enqueue(_ action: MailAction, thread id: ThreadID, until: Date? = nil, notBefore: Date? = nil) throws -> PendingChange? {
         guard let raw = try original(id) else { throw MailError.missingThread }
-        guard let item = raw.applying(state.pending).change(action, until: until) else { return }
+        guard var item = raw.applying(state.pending).change(action, until: until) else { return nil }
+        item.notBefore = notBefore
         try update { next in
             next.pending.append(item)
             try db.save(next.pending, for: "pending")
             try store(raw, in: &next)
         }
+        return item
+    }
+
+    func undoChange(_ id: UUID) throws -> Bool {
+        guard let item = state.pending.first(where: { $0.id == id }),
+            [.delete, .archive].contains(item.change.action),
+            let deadline = item.notBefore, Date() < deadline
+        else { return false }
+        try discardChange(item.change)
+        return true
     }
 
     func acknowledge(_ change: MailChange, response: MailThread?) throws {

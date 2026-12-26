@@ -30,6 +30,7 @@ struct PendingChange: Identifiable, Codable, Sendable {
     let change: MailChange
     let subject: String
     var error: String?
+    var notBefore: Date?
 
     var id: UUID { change.id }
 }

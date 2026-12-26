@@ -59,7 +59,7 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 | S                           | Add or remove a star                           |
 | U                           | Mark as read or unread                         |
 | Z                           | Snooze or cancel snooze                        |
-| Delete / Backspace          | Move to Trash after confirmation               |
+| Delete / Backspace          | Move to Trash                                  |
 | Control-0                   | Show all accounts                              |
 | Control-1 through Control-9 | Select an account in menu order                |
 
@@ -67,7 +67,7 @@ Command-N also opens the composer. On iPhone and iPad, swipe a row for common ac
 
 ## Changes and delivery
 
-Read status, stars, archive, move to inbox, snooze, cancel snooze and move to Trash work on saved conversations. The app records the affected message IDs. A reply that arrives later stays separate from the pending change. A snooze that expires before it reaches the server has no effect.
+Read status, stars, archive, move to inbox, snooze, cancel snooze and move to Trash work on saved conversations. After you archive or move a conversation to Trash, select **Undo** within eight seconds to restore it. The app waits for this period to end before it sends the change. The app records the affected message IDs. A reply that arrives later stays separate from the pending change. A snooze that expires before it reaches the server has no effect.
 
 Open **Settings → Pending Changes** to review a rejected action. Retry after you fix the account connection or remove the pending change. Removing a pending change cannot reverse a change that Gmail already accepted.
 
