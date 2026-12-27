@@ -1,5 +1,30 @@
 import SwiftUI
 
+#if os(macOS)
+    private struct ToggleChatKey: FocusedValueKey {
+        typealias Value = @MainActor () -> Void
+    }
+
+    extension FocusedValues {
+        var toggleChat: (@MainActor () -> Void)? {
+            get { self[ToggleChatKey.self] }
+            set { self[ToggleChatKey.self] = newValue }
+        }
+    }
+
+    struct ChatCommands: Commands {
+        @FocusedValue(\.toggleChat) private var toggleChat
+
+        var body: some Commands {
+            CommandGroup(after: .sidebar) {
+                Button("Toggle Chat") { toggleChat?() }
+                    .keyboardShortcut("\\", modifiers: .control)
+                    .disabled(toggleChat == nil)
+            }
+        }
+    }
+#endif
+
 struct ChatButton: View {
     var context: ChatContext?
     @Environment(Mailbox.self) private var box
@@ -15,48 +40,54 @@ struct ChatButton: View {
 
     var body: some View {
         Button(title, systemImage: "bubble.left.and.text.bubble.right") {
-            #if os(macOS)
-                if context == nil
-                    && (nav.showChatSidebar || !nav.chat.turns.isEmpty || !nav.chat.question.isEmpty)
-                {
-                    nav.showChatSidebar.toggle()
-                    return
-                }
-            #endif
-            Task {
-                do {
-                    let selected = try await selectedContext()
-                    guard nav.panel == nil else { return }
-                    if nav.chat.turns.isEmpty || (selected != nil && nav.chat.context != selected) {
-                        nav.chat.reset(account: nav.account, context: selected)
-                    }
-                    #if os(macOS)
-                        nav.chatInitialContext = selected
-                        nav.showChatSidebar = true
-                    #else
-                        nav.panel = .chat(selected)
-                    #endif
-                } catch { box.alert = error.localizedDescription }
-            }
+            nav.activateChat(context: context, in: box)
         }
         .help(title)
         .accessibilityIdentifier("emailChat")
     }
+}
 
-    private func selectedContext() async throws -> ChatContext? {
-        if let context { return context }
-        if nav.organizer == .notes,
-            let item = box.state.library?.notes.first(where: { $0.id == nav.notes.selected })
+extension MailNavigation {
+    func activateChat(context: ChatContext? = nil, in box: Mailbox) {
+        guard panel == nil, !schedulePresentation.sheet, box.alert == nil else { return }
+        #if os(macOS)
+            if context == nil && (showChatSidebar || !chat.turns.isEmpty || !chat.question.isEmpty) {
+                showChatSidebar.toggle()
+                return
+            }
+        #endif
+        Task {
+            do {
+                let selected: ChatContext?
+                if let context { selected = context }
+                else { selected = try await selectedChatContext(in: box) }
+                guard panel == nil else { return }
+                if chat.turns.isEmpty || (selected != nil && chat.context != selected) {
+                    chat.reset(account: account, context: selected)
+                }
+                #if os(macOS)
+                    chatInitialContext = selected
+                    showChatSidebar = true
+                #else
+                    panel = .chat(selected)
+                #endif
+            } catch { box.alert = error.localizedDescription }
+        }
+    }
+
+    private func selectedChatContext(in box: Mailbox) async throws -> ChatContext? {
+        if organizer == .notes,
+            let item = box.state.library?.notes.first(where: { $0.id == notes.selected })
         {
             return .item(ChatItem(kind: .note, id: item.id), title: item.title)
         }
-        if nav.organizer == .todos,
-            let item = box.state.library?.todos.first(where: { $0.id == nav.todos.selected })
+        if organizer == .todos,
+            let item = box.state.library?.todos.first(where: { $0.id == todos.selected })
         {
             return .item(ChatItem(kind: .todo, id: item.id), title: item.title)
         }
-        guard nav.folder != nil, let id = nav.selected,
-            let message = try await box.cache.thread(id)?.messages.last, id == nav.selected
+        guard folder != nil, let id = selected,
+            let message = try await box.cache.thread(id)?.messages.last, id == selected
         else { return nil }
         return .email(
             TodoSource(account: id.account, key: id.key, message: message.id), title: message.subject)

@@ -19,6 +19,7 @@ struct EmailCheckApp: App {
             .defaultSize(width: 1240, height: 810)
             .commands {
                 SidebarCommands()
+                ChatCommands()
                 CommandGroup(replacing: .newItem) {}
             }
         #else

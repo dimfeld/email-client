@@ -410,6 +410,7 @@ struct MailWindow: View {
                     .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
                     .environment(navigation)
             }
+            .focusedSceneValue(\.toggleChat) { navigation.activateChat(in: box) }
         #endif
         .sheet(isPresented: $nav.schedulePresentation.sheet) {
             MailScheduleView(calendar: nav.schedule)
