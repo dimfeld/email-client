@@ -10,6 +10,9 @@ final class Mailbox {
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var delayedRefresh: Task<Void, Never>?
     @ObservationIgnored private var delayedDeadline: Date?
+    @ObservationIgnored private var activeScenes = Set<UUID>()
+    @ObservationIgnored private var listener: Task<Void, Never>?
+    @ObservationIgnored private var eventRefresh: Task<Void, Never>?
     @ObservationIgnored private var libraryWaiters: [CheckedContinuation<Void, Never>] = []
     private var updatingLibrary = false
 
@@ -54,6 +57,56 @@ final class Mailbox {
     func stop() {
         stopped = true
         delayedRefresh?.cancel()
+        updateListener()
+    }
+
+    // Several iPad windows can use the same mailbox. Keep one subscription until
+    // the last online window leaves the foreground.
+    func setLiveUpdates(_ active: Bool, scene: UUID) {
+        if active { activeScenes.insert(scene) } else { activeScenes.remove(scene) }
+        updateListener()
+    }
+
+    private func updateListener() {
+        guard !stopped, !state.info.workOffline, !activeScenes.isEmpty else {
+            listener?.cancel()
+            listener = nil
+            eventRefresh?.cancel()
+            eventRefresh = nil
+            return
+        }
+        guard listener == nil else { return }
+        listener = Task { [weak self, service] in
+            var delay = 2
+            while !Task.isCancelled {
+                let start = ContinuousClock.now
+                do {
+                    try await service.stateChanges { [weak self] scopes in
+                        await self?.serverChanged(scopes)
+                    }
+                } catch {
+                    // The normal manifest poll still runs if a proxy or an older
+                    // server cannot stream. Report connection errors through it.
+                    if Task.isCancelled { return }
+                }
+                if start.duration(to: .now) > .seconds(60) { delay = 2 }
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 60)
+            }
+        }
+    }
+
+    private func serverChanged(_ scopes: Set<String>) {
+        guard !Task.isCancelled, listener != nil, scopes != ["backfill"] else { return }
+        // The first frame on every connection is "all". A manifest check picks
+        // up missed changes and only downloads new versions. Bound the delay
+        // even during a continuous import.
+        guard eventRefresh == nil else { return }
+        eventRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.eventRefresh = nil
+            await self?.refresh()
+        }
     }
 
     func refresh() async {
@@ -430,6 +483,7 @@ final class Mailbox {
     func configure(limit: Int, workOffline: Bool) async throws {
         try await cache.setOptions(limit: limit, workOffline: workOffline)
         await reload()
+        updateListener()
         if !workOffline { scheduleRefresh() }
     }
 

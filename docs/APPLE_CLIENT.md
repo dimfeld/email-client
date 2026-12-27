@@ -49,7 +49,7 @@ To rotate the token, change it on the server and restart the server. In each app
 - Search runs on the device first. Try `"field guide"`, `from:example.org`, `to:alex@example.org`, `in:starred` or `after:2026-01-01 before:2026-02-01`. Dates use UTC. **Search All Mail on Server** searches the server's local mail when more mail is available.
 - Type part of a name, email address or domain in **Search mail**. Select a suggestion to complete a `from:` filter. For recipients, type `to:` first. For example, `in:starred to:ma` keeps the starred filter. Use the arrow keys and Return to choose a suggestion. Escape closes the list. Offline suggestions use contacts and mail saved on this device.
 - The reader shows text and links. You can expand earlier messages and quoted text.
-- The app refreshes while active, when you return to it and when a connection returns. **Work Offline** stops new sync requests and stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**. Allow the app to finish syncing before you close it.
+- While the app is active, server changes start a sync. The app also checks for changes each minute and when you return to the app or reconnect. **Work Offline** stops the live connection and new sync requests. This setting stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**.
 
 With a hardware keyboard, use these shortcuts in the mail view. Text fields keep their usual keys.
 
@@ -113,6 +113,7 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 | Operation                    | Purpose                                                                 |
 | ---------------------------- | ----------------------------------------------------------------------- |
 | `manifest`                   | Return accounts, categories, thread versions and the organizer version. |
+| `changes`                    | Stream change notices to active clients.                                |
 | `threads`                    | Return up to 25 changed conversations in one request.                   |
 | `list`                       | Page through a mailbox or search server mail.                           |
 | `domains`                    | Return mail domains for search suggestions in the selected account.     |
@@ -125,6 +126,8 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 | `submit`, `delivery`, `undo` | Queue a message, check delivery or cancel a send.                       |
 
 The client commits each page to SQLite. It prunes older mail after a full sync. If a request fails, the next sync can continue from the pages already on disk. The server records request IDs for changes and sends so the client can retry a lost response without repeating a completed action.
+
+Allow server-sent events through the proxy without buffering. The stream sends scope names only. The first event on each connection requests a full revision check. The app combines events that arrive together and downloads only changed data. Polling also covers changes from separate processes and servers without streaming support. APNs alerts operate independently.
 
 ## Mail notifications
 

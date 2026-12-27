@@ -45,6 +45,19 @@
         let thread = try #require(try await cache.thread(cover.id))
         let latest = try #require(thread.messages.last)
         #expect(latest.actionItems.count == 1)
+        // A second client changes a star while the first has no poll timer.
+        let scene = UUID()
+        let lastSync = box.state.info.lastSync
+        box.setLiveUpdates(true, scene: scene)
+        try await waitForSync { box.state.info.lastSync != lastSync && !box.busy }
+        let unstar = try #require(thread.change(.unstar))
+        _ = try await api.change(unstar.change)
+        try await waitForSync { box.state.rows[cover.id]?.starred == false && !box.busy }
+        box.setLiveUpdates(false, scene: scene)
+        let wrong = ServerAPI(connection: Connection(address: address, serverId: "another-database"))
+        await #expect(throws: MailError.wrongServer) {
+            try await wrong.stateChanges { _ in Issue.record("Received an event from another database") }
+        }
         try await checkOrganizer(box, api: api, thread: thread, latest: latest, cacheURL: disk.url)
         let attachment = try #require(latest.attachments.first)
         let bytes = try await box.attachment(attachment, message: latest.id, in: thread.id)

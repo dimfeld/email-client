@@ -326,6 +326,7 @@ setInterval(() => void wakeDueSnoozes(db, Date.now(), google), 5_000).unref();
 
 const server = Bun.serve({
   hostname: '127.0.0.1',
+  idleTimeout: 60,
   port: Number(process.argv[2] ?? 0),
   fetch(request) {
     const operation = /^\/api\/v1\/([a-z]+)$/.exec(new URL(request.url).pathname)?.[1];

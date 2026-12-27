@@ -32,10 +32,12 @@ export function createStateEvents(signal: AbortSignal): Response {
   // Scopes that the client has not read yet. A slow client gets one merged frame.
   const unsent = new Set<StateScope>();
   let closed = false;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   let notify: (scopes: Iterable<StateScope>) => void;
   let onAbort: () => void;
   const cleanup = () => {
     closed = true;
+    clearInterval(heartbeat);
     listeners.delete(notify);
     signal.removeEventListener('abort', onAbort);
   };
@@ -65,6 +67,11 @@ export function createStateEvents(signal: AbortSignal): Response {
       }
       signal.addEventListener('abort', onAbort, { once: true });
       listeners.add(notify);
+      // A comment keeps idle HTTP connections open without waking the sync engine.
+      heartbeat = setInterval(() => {
+        if (!closed && (controller.desiredSize ?? 0) > 0)
+          controller.enqueue(encoder.encode(': keep-alive\n\n'));
+      }, 15_000);
       // Every connection refreshes everything, including reconnects after missed changes.
       notify(['all']);
     },
@@ -74,7 +81,8 @@ export function createStateEvents(signal: AbortSignal): Response {
   return new Response(stream, {
     headers: {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-store, no-transform',
+      'cache-control': 'private, no-store, no-transform',
+      'x-content-type-options': 'nosniff',
       'x-accel-buffering': 'no',
     },
   });

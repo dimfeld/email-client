@@ -13,6 +13,7 @@ import { NoteConflictError } from '../notes';
 import { outboxWorker } from '../outbox';
 import { PimValidationError } from '../pim-categories';
 import { snoozeWorker } from '../snooze';
+import { createStateEvents } from '../state-events';
 import {
   changeInput,
   changeMail,
@@ -102,6 +103,8 @@ export async function handleNativeRequest(
         'The server database has changed. Disconnect and check the server address.'
       );
     switch (operation) {
+      case 'changes':
+        return createStateEvents(request.signal);
       case 'apple-push':
         return setApplePushDevice(db, applePushInput.parse(data))
           ? json({})

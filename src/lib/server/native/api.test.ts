@@ -92,6 +92,7 @@ it('disables the API by default, authenticates before reading mail and binds ope
   expect((await api('manifest', {}, { token: '' })).status).toBe(404);
   for (const operation of [
     'manifest',
+    'changes',
     'threads',
     'library',
     'organizer',
@@ -116,6 +117,28 @@ it('disables the API by default, authenticates before reading mail and binds ope
   expect((await api('threads', { ids: Array(26).fill(id) })).status).toBe(400);
   expect((await api('unknown')).status).toBe(404);
   expect(calls).toHaveLength(0);
+});
+
+it('wakes a native client on a second client write and on every reconnect', async () => {
+  expect((await api('changes', {}, { server: '' })).status).toBe(412);
+  const response = await api('changes');
+  expect(response.headers.get('content-type')).toBe('text/event-stream');
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    expect((await reader.read()).value).toBe('data: all\n\n');
+    createNote(db, { title: 'Updated from another client' });
+    expect((await reader.read()).value).toBe('data: pim\n\n');
+  } finally {
+    await reader.cancel();
+  }
+  markDeleted(db, account, [original.id]);
+  const next = (await api('changes')).body!.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    expect((await next.read()).value).toBe('data: all\n\n');
+  } finally {
+    await next.cancel();
+  }
 });
 
 it('returns frequent mail domains for the selected account without deleted addresses', async () => {

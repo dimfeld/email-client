@@ -33,6 +33,8 @@ struct RootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmReset = false
+    @State private var sceneID = UUID()
+    @State private var networkAvailable = false
 
     var body: some View {
         Group {
@@ -54,10 +56,15 @@ struct RootView: View {
                         guard scenePhase == .active else { return }
                         var last: Bool?
                         for await online in Connectivity.changes() {
+                            networkAvailable = online
                             if online && last == false { await box.refresh() }
                             last = online
                         }
                     }
+                    .onChange(of: scenePhase == .active && networkAvailable && !box.offline, initial: true) {
+                        _, enabled in box.setLiveUpdates(enabled, scene: sceneID)
+                    }
+                    .onDisappear { box.setLiveUpdates(false, scene: sceneID) }
                     .task(id: box.needsFrequentUpdates && scenePhase == .active) {
                         while box.needsFrequentUpdates && scenePhase == .active && !Task.isCancelled {
                             do { try await Task.sleep(for: .seconds(3)) } catch { return }

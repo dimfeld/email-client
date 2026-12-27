@@ -51,6 +51,9 @@ actor FixtureService: MailService {
     var fileCalls = 0
     var failFile: Int?
     var pages = 0
+    var manifests = 0
+    var connections = 0
+    var eventsSink: AsyncStream<Set<String>>.Continuation?
     var libraryCalls = 0
 
     init(_ threads: [MailThread]) { items = threads }
@@ -64,9 +67,24 @@ actor FixtureService: MailService {
 
     func manifest(limit: Int, extra: [ThreadID]) throws -> Manifest {
         try check()
+        manifests += 1
         let recent = Array(items.prefix(limit))
         return makeManifest(recent + items.dropFirst(limit).filter { extra.contains($0.id) })
     }
+
+    func stateChanges(_ receive: @Sendable (Set<String>) async -> Void) async throws {
+        try check()
+        connections += 1
+        let current = connections
+        let (events, sink) = AsyncStream<Set<String>>.makeStream()
+        eventsSink = sink
+        defer { if connections == current { eventsSink = nil } }
+        await receive(["all"])
+        for await event in events { await receive(event) }
+    }
+
+    func notify(_ scopes: Set<String>) { eventsSink?.yield(scopes) }
+    func dropStream() { eventsSink?.finish() }
 
     func threads(_ ids: [ThreadID]) throws -> [MailThread] {
         try check()

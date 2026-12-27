@@ -80,6 +80,7 @@ struct ListQuery: Encodable, Equatable, Sendable {
 
 protocol MailService: Sendable {
     var serverId: String { get }
+    func stateChanges(_ receive: @Sendable (Set<String>) async -> Void) async throws
     func manifest(limit: Int, extra: [ThreadID]) async throws -> Manifest
     func threads(_ ids: [ThreadID]) async throws -> [MailThread]
     func list(_ query: ListQuery) async throws -> MailPage
@@ -125,7 +126,7 @@ struct ServerAPI: MailService {
 
     private struct Failure: Decodable { let error: String }
 
-    private func request<Body: Encodable>(_ operation: String, _ body: Body) async throws -> Data {
+    private func makeRequest<Body: Encodable>(_ operation: String, _ body: Body) throws -> URLRequest {
         let url = connection.address.url.appending(path: "api/v1/" + operation)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -135,18 +136,62 @@ struct ServerAPI: MailService {
             request.setValue(serverId, forHTTPHeaderField: "X-Email-Check-Server")
         }
         request.httpBody = try JSONEncoder().encode(body)
-        let (bytes, response) = try await Self.session.data(for: request)
+        return request
+    }
+
+    private func validate(_ response: URLResponse, type: String, errorBody: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw MailError.invalidResponse }
         if http.statusCode == 412 { throw MailError.wrongServer }
         guard http.statusCode == 200 else {
-            let failure = try? JSONDecoder().decode(Failure.self, from: bytes)
+            let failure = try? JSONDecoder().decode(Failure.self, from: errorBody)
             throw MailError.server(
                 http.statusCode,
                 failure?.error ?? "Server error \(http.statusCode). Check the address and server settings.")
         }
-        let type = operation == "attachment" ? "application/octet-stream" : "application/json"
         guard http.mimeType == type else { throw MailError.invalidResponse }
+    }
+
+    private func request<Body: Encodable>(_ operation: String, _ body: Body) async throws -> Data {
+        let (bytes, response) = try await Self.session.data(for: makeRequest(operation, body))
+        let type = operation == "attachment" ? "application/octet-stream" : "application/json"
+        try validate(response, type: type, errorBody: bytes)
         return bytes
+    }
+
+    func stream<Body: Encodable>(
+        _ operation: String, _ body: Body, type: String,
+        receive: @Sendable (String) async throws -> Void
+    ) async throws {
+        var request = try makeRequest(operation, body)
+        request.setValue(type, forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 90
+        let (bytes, response) = try await Self.session.bytes(for: request)
+        let task = bytes.task
+        defer { task.cancel() }
+        try await withTaskCancellationHandler {
+            var failure = Data()
+            if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+                for try await byte in bytes.prefix(8192) { failure.append(byte) }
+            }
+            try validate(response, type: type, errorBody: failure)
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                try await receive(line)
+            }
+        } onCancel: {
+            // Stop even if no new bytes arrive.
+            task.cancel()
+        }
+    }
+
+    func stateChanges(_ receive: @Sendable (Set<String>) async -> Void) async throws {
+        try await stream("changes", [String: String](), type: "text/event-stream") { line in
+            guard line.hasPrefix("data:") else { return }
+            let scopes = line.dropFirst(5).split(separator: ",").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }
+            await receive(Set(scopes))
+        }
     }
 
     private func post<Body: Encodable, Result: Decodable>(_ operation: String, _ body: Body) async throws
