@@ -12,13 +12,16 @@ enum DraftHTML {
           :root { color-scheme: light dark; font: -apple-system-body; }
           body { margin: 0; overflow-wrap: anywhere; }
           #message { min-height: calc(100vh - 12px); outline: none; padding: 6px 0; }
+          #message:empty::before {
+            content: attr(aria-placeholder); position: absolute; opacity: .58; pointer-events: none;
+          }
           p,pre { margin: 0 0 .6em; }
           img,table { max-width: 100%; height: auto; }
           pre { white-space: pre-wrap; }
           blockquote { margin: .5em 0; padding-left: 1em; border-left: 3px solid GrayText; }
         </style></head>
         <body><div id="message" role="textbox" aria-label="Message" aria-multiline="true"
-          contenteditable="true" spellcheck="true"></div></body></html>
+          aria-placeholder="Write your message" contenteditable="true" spellcheck="true"></div></body></html>
         """
 
     static let install = #"""

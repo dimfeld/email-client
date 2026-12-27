@@ -76,12 +76,18 @@ final class MessageEditor: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     }
 
     func focus() {
-        guard ready else { return }
-        view?.evaluateJavaScript("window.draft.focus()", in: nil, in: .defaultClient)
+        guard ready, let view else { return }
+        #if os(macOS)
+            view.window?.makeFirstResponder(view)
+        #endif
+        view.evaluateJavaScript("window.draft.focus()", in: nil, in: .defaultClient)
     }
 
     func format(_ command: String, _ value: String = "") {
         guard ready, let view else { return }
+        #if os(macOS)
+            view.window?.makeFirstResponder(view)
+        #endif
         Task {
             do {
                 _ = try await view.callAsyncJavaScript(
@@ -149,22 +155,23 @@ struct RichMessageEditor: View {
                         Button("Align Right") { editor.format("justifyRight") }
                         Button("Clear Formatting") { editor.format("removeFormat") }
                     } label: {
-                        Image(systemName: "textformat").mailTapTarget()
+                        Image(systemName: "textformat").editorToolTarget()
                     }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Paragraph Style")
+                    .help("Paragraph Style")
                     format("Bulleted List", "list.bullet", "insertUnorderedList")
                     format("Numbered List", "list.number", "insertOrderedList")
                     Button {
                         link = ""
                         askingForLink = true
                     } label: {
-                        Image(systemName: "link").mailTapTarget()
+                        Image(systemName: "link").editorToolTarget()
                     }
                     .help("Insert Link").accessibilityLabel("Insert Link")
                     Button {
                         insertingImage = true
                     } label: {
-                        Image(systemName: "photo").mailTapTarget()
+                        Image(systemName: "photo").editorToolTarget()
                     }
                     .help("Insert Image").accessibilityLabel("Insert Image")
                     Divider()
@@ -173,8 +180,14 @@ struct RichMessageEditor: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!editor.ready)
+                #if os(macOS)
+                    .padding(.vertical, 3).padding(.horizontal, 6)
+                #endif
             }
             .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+            #endif
             DraftWebView(editor: editor, mail: $mail)
                 .frame(minHeight: 130, maxHeight: .infinity)
                 #if os(iOS)
@@ -216,7 +229,7 @@ struct RichMessageEditor: View {
         Button {
             editor.format(command)
         } label: {
-            Image(systemName: symbol).mailTapTarget()
+            Image(systemName: symbol).editorToolTarget()
                 .background(
                     editor.active.contains(command) ? Color.accentColor.opacity(0.16) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 6))

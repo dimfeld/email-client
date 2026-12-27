@@ -27,9 +27,17 @@ struct ComposerView: View {
         _showCopies = State(initialValue: !mail.cc.isEmpty || !mail.bcc.isEmpty)
     }
 
-    private var suggestions: [String] {
-        guard focused == .to else { return [] }
-        let typed = mail.to.components(separatedBy: ",").last?.trimmingCharacters(in: .whitespaces) ?? ""
+    private var title: String {
+        switch mail.mode {
+        case .new: "New Message"
+        case .reply: "Reply"
+        case .replyAll: "Reply All"
+        case .forward: "Forward"
+        }
+    }
+
+    private func suggestions(for addresses: String) -> [String] {
+        let typed = addresses.components(separatedBy: ",").last?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !typed.isEmpty, let contacts = box.state.library?.contacts else { return [] }
         var found: [String] = []
         for contact in contacts where contact.accountEmail == mail.account {
@@ -46,14 +54,19 @@ struct ComposerView: View {
     }
 
     private var confirmation: String {
-        let recipients = [mail.to, mail.cc, mail.bcc].filter { !$0.isEmpty }.joined(separator: ", ")
-        var lines = ["Recipients  \(recipients)"]
+        var lines: [String] = []
+        for (label, addresses) in [("To", mail.to), ("Cc", mail.cc), ("Bcc", mail.bcc)] {
+            let value = addresses.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { lines.append("\(label)  \(value)") }
+        }
         if let files = mail.files, !files.isEmpty {
             let size = Int64(files.reduce(0) { $0 + $1.size })
             let total = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
             lines.append("\(files.count) \(files.count == 1 ? "file" : "files") · \(total)")
         }
-        if mail.mode == .forward && mail.version == nil { lines.append("The server includes the original attachments.") }
+        if mail.mode == .forward && mail.version == nil {
+            lines.append("The server includes the original attachments.")
+        }
         if box.offline { lines.append("The app submits this message when it connects.") }
         lines.append("You have 10 seconds to undo after the server queues it.")
         return lines.joined(separator: "\n")
@@ -81,7 +94,7 @@ struct ComposerView: View {
                     }
                     .buttonStyle(.borderless)
                     Spacer()
-                    Text(saveLabel).font(.caption).foregroundStyle(.secondary)
+                    Text(saveLabel).font(.callout).foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
                     Menu {
                         Button("Save to Server", systemImage: "icloud.and.arrow.up") { share() }
@@ -92,7 +105,8 @@ struct ComposerView: View {
                     } label: {
                         Image(systemName: "icloud.and.arrow.up").mailTapTarget()
                     }
-                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Save Options").help("Save to Server")
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityLabel("Save Options").help("Save Options")
                     if importing {
                         ProgressView().controlSize(.small)
                     } else {
@@ -109,7 +123,7 @@ struct ComposerView: View {
                         .accessibilityLabel("Attach Files")
                         .accessibilityValue("\(count) selected")
                         .buttonStyle(.borderless)
-                        .help("Attach Files")
+                        .help("Attach Files (⇧⌘A)")
                         .keyboardShortcut("a", modifiers: [.command, .shift])
                     }
                 }
@@ -117,7 +131,7 @@ struct ComposerView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .textFieldStyle(.plain)
-            .navigationTitle(mail.mode == .new ? "New Message" : mail.mode == .forward ? "Forward" : "Reply")
+            .navigationTitle(title)
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -128,6 +142,7 @@ struct ComposerView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send", systemImage: "paperplane.fill") { confirmSend = true }
                         .keyboardShortcut(.return, modifiers: .command)
+                        .help("Review and Send (⌘Return)")
                         .disabled(!mail.hasRecipient || mail.account.isEmpty || !editor.ready)
                         .accessibilityIdentifier("send")
                 }
@@ -169,13 +184,21 @@ struct ComposerView: View {
             }
             .quickLookPreview($preview)
             .onChange(of: preview) { old, value in
-                if value == nil, let old { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
+                if value == nil, let old {
+                    try? FileManager.default.removeItem(at: old.deletingLastPathComponent())
+                }
             }
             .issueAlert($issue)
         }
         .interactiveDismissDisabled()
         .panelSize(width: 650, height: 600)
-        .onAppear { if mail.to.isEmpty { focused = .to } }
+        .onAppear {
+            if mail.to.isEmpty {
+                focused = .to
+            } else if mail.mode == .new && mail.subject.isEmpty {
+                focused = .subject
+            }
+        }
         .onChange(of: editor.ready) { _, ready in
             if ready && focused == nil && !mail.to.isEmpty { editor.focus() }
         }
@@ -191,71 +214,96 @@ struct ComposerView: View {
         }
     }
 
+    private var sender: some View {
+        Text(mail.account)
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            .truncationMode(.middle)
+    }
+
+    @ViewBuilder private var fromAddress: some View {
+        if mail.mode == .new && box.state.info.accounts.count > 1 {
+            Menu {
+                ForEach(box.state.info.accounts) { account in
+                    Button {
+                        mail.account = account.email
+                    } label: {
+                        if mail.account == account.email {
+                            Label(account.email, systemImage: "checkmark")
+                        } else {
+                            Text(account.email)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    sender
+                    #if os(iOS)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    #endif
+                }
+            }
+            .accessibilityLabel("From")
+            .accessibilityValue(mail.account)
+            .menuStyle(.borderlessButton)
+            .help("Send from another account")
+        } else {
+            sender.textSelection(.enabled).accessibilityLabel("From \(mail.account)")
+        }
+    }
+
+    private func fieldLabel(_ label: String) -> some View {
+        Text(label)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+            #if os(macOS)
+                .frame(width: 56, alignment: .leading)
+            #endif
+    }
+
     private var messageFields: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                if !typeSize.isAccessibilitySize {
-                    Text("From").foregroundStyle(.secondary).fixedSize()
-                }
-                Menu {
-                    ForEach(box.state.info.accounts) { account in
-                        Button {
-                            mail.account = account.email
-                        } label: {
-                            if mail.account == account.email {
-                                Label(account.email, systemImage: "checkmark")
-                            } else {
-                                Text(account.email)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(mail.account).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).truncationMode(
-                            .middle)
-                        if mail.mode == .new {
-                            Image(systemName: "chevron.up.chevron.down").font(.caption)
-                        }
-                    }
-                }
-                .accessibilityLabel("From")
-                .accessibilityValue(mail.account)
-                .menuStyle(.borderlessButton)
-                .disabled(mail.mode != .new)
-                .layoutPriority(1)
+                if !typeSize.isAccessibilitySize { fieldLabel("From") }
+                fromAddress.layoutPriority(1)
                 Spacer(minLength: 0)
                 Button {
                     showCopies.toggle()
                 } label: {
-                    Text("Cc/Bcc").mailTapTarget()
+                    #if os(macOS)
+                        Text(showCopies ? "Hide Cc/Bcc" : "Show Cc/Bcc")
+                    #else
+                        Text("Cc/Bcc").mailTapTarget()
+                    #endif
                 }
                 .accessibilityValue(showCopies ? "Shown" : "Hidden")
                 .buttonStyle(.borderless)
                 .fixedSize()
             }
             Divider()
-            recipient("To", value: $mail.to, field: .to)
-            ForEach(suggestions, id: \.self) { email in
-                Button {
-                    var addresses = mail.to.components(separatedBy: ",")
-                    addresses[addresses.count - 1] = (addresses.count > 1 ? " " : "") + email
-                    mail.to = addresses.joined(separator: ",")
-                    focused = .subject
-                } label: {
-                    Text(email).lineLimit(1).truncationMode(.middle).mailTapTarget()
-                }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
-            }
+            recipient("To", value: $mail.to, field: .to, next: showCopies ? .cc : .subject)
             if showCopies {
                 Divider()
-                recipient("Cc", value: $mail.cc, field: .cc)
+                recipient("Cc", value: $mail.cc, field: .cc, next: .bcc)
                 Divider()
-                recipient("Bcc", value: $mail.bcc, field: .bcc)
+                recipient("Bcc", value: $mail.bcc, field: .bcc, next: .subject)
             }
             Divider()
-            TextField("Subject", text: $mail.subject)
-                .font(.headline).focused($focused, equals: .subject)
-                .onSubmit { focused = nil; editor.focus() }
+            HStack {
+                #if os(macOS)
+                    fieldLabel("Subject")
+                #endif
+                TextField(
+                    "Subject", text: $mail.subject, prompt: Text("Add a subject").foregroundColor(.secondary)
+                )
+                .font(mail.subject.isEmpty ? .body : .headline)
+                .focused($focused, equals: .subject)
+                .onSubmit {
+                    focused = nil
+                    editor.focus()
+                }
+                .accessibilityLabel("Subject")
                 .accessibilityIdentifier("subject")
+            }
             Divider()
             if let files = mail.files, !files.isEmpty {
                 FileStrip(files: files, open: openFile) { id in
@@ -271,9 +319,11 @@ struct ComposerView: View {
         }
     }
 
-    private func recipient(_ label: String, value: Binding<String>, field: Field) -> some View {
+    @ViewBuilder private func recipient(
+        _ label: String, value: Binding<String>, field: Field, next: Field
+    ) -> some View {
         HStack {
-            Text(label).foregroundStyle(.secondary)
+            fieldLabel(label)
             TextField("Address", text: value)
                 .autocorrectionDisabled()
                 #if os(iOS)
@@ -283,6 +333,25 @@ struct ComposerView: View {
                 .accessibilityLabel(label)
                 .accessibilityIdentifier("address." + label)
                 .focused($focused, equals: field)
+                .onSubmit { focused = next }
+        }
+        if focused == field {
+            ForEach(suggestions(for: value.wrappedValue), id: \.self) { email in
+                Button {
+                    var addresses = value.wrappedValue.components(separatedBy: ",")
+                    addresses[addresses.count - 1] = (addresses.count > 1 ? " " : "") + email
+                    value.wrappedValue = addresses.joined(separator: ",")
+                    focused = next
+                } label: {
+                    HStack {
+                        #if os(macOS)
+                            fieldLabel(label).hidden()
+                        #endif
+                        Text(email).lineLimit(1).truncationMode(.middle).mailTapTarget()
+                    }
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+            }
         }
     }
 
@@ -394,30 +463,39 @@ private struct FileStrip: View {
             HStack {
                 ForEach(files) { file in
                     HStack(spacing: 9) {
-                        Button { open(file) } label: {
+                        Button {
+                            open(file)
+                        } label: {
                             HStack {
                                 Image(systemName: file.onServer == true ? "icloud" : "doc")
                                     .foregroundStyle(Color.accentColor)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(file.filename).lineLimit(1).truncationMode(.middle)
-                                    Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(
+                                        ByteCountFormatter.string(
+                                            fromByteCount: Int64(file.size), countStyle: .file)
+                                    )
+                                    .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
                         .buttonStyle(.plain)
+                        .help("Preview \(file.filename)")
                         .frame(maxWidth: 168, alignment: .leading)
                         Button {
                             remove(file.id)
                         } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                 .mailTapTarget()
+                                .frame(minWidth: 22, minHeight: 24).contentShape(Rectangle())
                         }
                         .accessibilityLabel("Remove \(file.filename)")
+                        .help("Remove \(file.filename)")
                         .buttonStyle(.plain)
                     }
                     .font(.callout)
                     .padding(.leading, 10)
+                    .padding(.trailing, 3)
                     .padding(.vertical, 3)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
                 }

@@ -27,6 +27,30 @@
     }
 
     @Test @MainActor
+    func emptyDraftKeepsItsPlaceholderOutOfTheMessage() async throws {
+        let sink = EditorSink()
+        let view = try await editorPage(sink)
+        _ = try await view.callAsyncJavaScript(
+            DraftHTML.install, arguments: ["html": "", "text": ""], in: nil, contentWorld: .defaultClient)
+        let empty = try await view.callAsyncJavaScript(
+            """
+            window.draft.focus();
+            const message = document.getElementById('message');
+            return message.innerText === '' && message.innerHTML === '' && window.draft.content() === null;
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        #expect(empty as? Bool == true)
+        #expect(sink.updates == 0)
+        let result = try await view.callAsyncJavaScript(
+            """
+            document.execCommand('insertText', false, 'Hello');
+            return window.draft.content();
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        let content = try #require(result as? [String: String])
+        #expect(content["text"] == "Hello")
+        #expect(content["html"]?.contains("Write your message") == false)
+    }
+
+    @Test @MainActor
     func richDraftKeepsMarkupAndExportsReadableText() async throws {
         let sink = EditorSink()
         let view = try await editorPage(sink)
