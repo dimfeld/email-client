@@ -1,3 +1,4 @@
+import { applePushInput, setApplePushDevice } from '../apple-push';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -101,6 +102,10 @@ export async function handleNativeRequest(
         'The server database has changed. Disconnect and check the server address.'
       );
     switch (operation) {
+      case 'apple-push':
+        return setApplePushDevice(db, applePushInput.parse(data))
+          ? json({})
+          : failure(503, 'Apple push is not configured on this server.');
       case 'manifest': {
         const { limit, extra } = manifestInput.parse(data);
         return json(snapshot(db, () => mailManifest(db, limit, extra)));

@@ -158,6 +158,14 @@ struct ServerAPI: MailService {
         }
     }
 
+    func setApplePush(token: String, enabled: Bool) async throws {
+        struct Input: Encodable {
+            let token: String
+            let enabled: Bool
+        }
+        _ = try await request("apple-push", Input(token: token, enabled: enabled))
+    }
+
     func manifest(limit: Int, extra: [ThreadID]) async throws -> Manifest {
         struct Input: Encodable {
             let limit: Int

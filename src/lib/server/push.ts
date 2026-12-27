@@ -1,3 +1,4 @@
+import { sendAppleMail } from './apple-push';
 import type { DatabaseSync } from 'node:sqlite';
 import webpush, { WebPushError, type PushSubscription } from 'web-push';
 import type { PushPayload } from '$lib/push';
@@ -73,7 +74,8 @@ export const EMAIL_PUSH_DEBOUNCE_MS = 15_000;
  */
 export function createDebouncedEmailNotifier(
   delayMs = EMAIL_PUSH_DEBOUNCE_MS,
-  send: SendPush = defaultSend
+  send: SendPush = defaultSend,
+  sendApple?: typeof sendAppleMail
 ): EmailNotifier {
   let pending: Array<{ database: DatabaseSync; accountEmail: string; email: IncomingEmail }> = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,7 +91,10 @@ export function createDebouncedEmailNotifier(
       batch.map((item) => item.email),
       (email) => getEmailRowId(database, accounts.get(email)!, email.id)
     );
-    await sendPushNotifications(database, [payload], send);
+    await Promise.all([
+      sendPushNotifications(database, [payload], send),
+      sendApple?.(database, batch),
+    ]);
   }
 
   return async (database, accountEmail, emails) => {
@@ -103,7 +108,11 @@ export function createDebouncedEmailNotifier(
   };
 }
 
-export const notifyNewEmails: EmailNotifier = createDebouncedEmailNotifier();
+export const notifyNewEmails: EmailNotifier = createDebouncedEmailNotifier(
+  EMAIL_PUSH_DEBOUNCE_MS,
+  defaultSend,
+  sendAppleMail
+);
 
 /** Sends each payload to every saved subscription. */
 export async function sendPushNotifications(

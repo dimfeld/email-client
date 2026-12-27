@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct EmailCheckApp: App {
+    #if os(iOS)
+        @UIApplicationDelegateAdaptor(ApplePushDelegate.self) private var pushDelegate
+    #endif
     @State private var session = AppSession()
 
     var body: some Scene {
@@ -82,7 +85,9 @@ struct RootView: View {
                     isPresented: $confirmReset, titleVisibility: .visible
                 ) {
                     Button("Disconnect and Remove Data", role: .destructive) {
-                        do { try session.disconnect() } catch { Task { await session.restore() } }
+                        Task {
+                            do { try await session.disconnect() } catch { await session.restore() }
+                        }
                     }
                 }
             } else {
