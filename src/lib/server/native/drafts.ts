@@ -235,13 +235,10 @@ export async function nativeDrafts(db: DatabaseSync, command: Command, google = 
         return { ...delivery(draft), version: draft.version };
       });
     case 'undo':
-      current(db, command);
-      return delivery(undoQueuedDraft(db, command.id));
+      return delivery(undoQueuedDraft(db, command.id, command.version));
     case 'check':
-      current(db, command);
-      return delivery(await checkUncertainDraft(db, command.id, google));
+      return delivery(await checkUncertainDraft(db, command.id, command.version, google));
     case 'recover':
-      if (current(db, command).status !== 'uncertain') conflict();
-      return delivery(returnUncertainToDraft(db, command.id));
+      return delivery(returnUncertainToDraft(db, command.id, command.version));
   }
 }

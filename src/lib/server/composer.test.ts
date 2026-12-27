@@ -11,6 +11,7 @@ import {
   parseRecipients,
   queueDraft,
   recoverInterruptedSends,
+  returnUncertainToDraft,
   saveDraft,
   sendNextDraft,
   undoQueuedDraft,
@@ -190,7 +191,7 @@ test('Undo Send prevents delivery and restores an editable draft', async () => {
   expect(queued.sendAt).toBe(11_000);
   expect(await sendNextDraft(database, request, 10_999)).toBe(false);
   expect(() => saveDraft(database, draft.id, queued.version, draft)).toThrow('Undo Send');
-  const restored = undoQueuedDraft(database, draft.id);
+  const restored = undoQueuedDraft(database, draft.id, queued.version);
   expect(restored.status).toBe('draft');
   expect(restored.html).toBe(draft.html);
   expect(await sendNextDraft(database, request, 11_000)).toBe(false);
@@ -203,7 +204,7 @@ test('queued sends survive restart and are claimed only once', async () => {
   database.close();
   database = createDatabase(path);
   const draft = await ready();
-  await queueDraft(database, draft.id, draft.version, UNDO_SEND_SECONDS, 0);
+  const queued = await queueDraft(database, draft.id, draft.version, UNDO_SEND_SECONDS, 0);
   database.close();
   database = createDatabase(path);
   recoverInterruptedSends(database);
@@ -219,7 +220,7 @@ test('queued sends survive restart and are claimed only once', async () => {
   ]);
   expect(sent).toBe(1);
   expect(getDraft(database, draft.id).status).toBe('sent');
-  expect(() => undoQueuedDraft(database, draft.id)).toThrow('no longer');
+  expect(() => undoQueuedDraft(database, draft.id, queued.version)).toThrow('no longer');
   const stored = database.prepare("SELECT id FROM emails WHERE gmail_id = 'sent-once'").get()!;
   expect(getEmail(database, Number(stored.id))?.subject).toBe('Report ✓');
 });
@@ -235,12 +236,56 @@ test('does not resend after an uncertain response, and can check Gmail for the s
   await sendNextDraft(database, request, 10_000);
   await sendNextDraft(database, request, 20_000);
   expect(calls).toBe(1);
-  expect(getDraft(database, draft.id).status).toBe('uncertain');
+  const uncertain = getDraft(database, draft.id);
+  expect(uncertain.status).toBe('uncertain');
   const check = (async (_account, _url, options) => {
     expect(options?.params?.q).toContain('rfc822msgid:');
     return { messages: [{ id: 'sent-remotely' }] };
   }) as typeof googleApiRequest;
-  expect((await checkUncertainDraft(database, draft.id, check)).status).toBe('sent');
+  expect((await checkUncertainDraft(database, draft.id, uncertain.version, check)).status).toBe(
+    'sent'
+  );
+});
+
+test('rejects stale recovery and a late Sent result after a new send', async () => {
+  const draft = await ready();
+  const lost = (async () => {
+    throw new Error('Connection lost');
+  }) as typeof googleApiRequest;
+  await queueDraft(database, draft.id, draft.version, UNDO_SEND_SECONDS, 0);
+  await sendNextDraft(database, lost, 10_000);
+  const first = getDraft(database, draft.id);
+  const check = (async () => {
+    const restored = returnUncertainToDraft(database, draft.id, first.version);
+    await queueDraft(database, draft.id, restored.version, UNDO_SEND_SECONDS, 20_000);
+    await sendNextDraft(database, lost, 30_000);
+    return { messages: [{ id: 'earlier-send' }] };
+  }) as typeof googleApiRequest;
+  await expect(checkUncertainDraft(database, draft.id, first.version, check)).rejects.toThrow(
+    'changed'
+  );
+  const second = getDraft(database, draft.id);
+  expect(second.status).toBe('uncertain');
+  expect(second.messageId).not.toBe(first.messageId);
+  await expect(checkUncertainDraft(database, draft.id, first.version, check)).rejects.toThrow(
+    'changed'
+  );
+  expect(() => returnUncertainToDraft(database, draft.id, first.version)).toThrow('changed');
+  expect(getDraft(database, draft.id)).toEqual(second);
+});
+
+test('a late send response cannot replace a newer queue after recovery', async () => {
+  const draft = await ready();
+  await queueDraft(database, draft.id, draft.version, UNDO_SEND_SECONDS, 0);
+  const send = (async () => {
+    recoverInterruptedSends(database);
+    const interrupted = getDraft(database, draft.id);
+    const restored = returnUncertainToDraft(database, draft.id, interrupted.version);
+    await queueDraft(database, draft.id, restored.version, UNDO_SEND_SECONDS, 20_000);
+    return { id: 'first-message' };
+  }) as typeof googleApiRequest;
+  await sendNextDraft(database, send, 10_000);
+  expect(getDraft(database, draft.id)).toMatchObject({ status: 'queued', sendAt: 30_000 });
 });
 
 test('new sends store the thread ID returned by Gmail', async () => {

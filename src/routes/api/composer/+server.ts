@@ -52,9 +52,14 @@ const commands = z.discriminatedUnion('action', [
   z.object({ action: z.literal('save'), id: idSchema, version: versionSchema, input: inputSchema }),
   z.object({ action: z.literal('discard'), id: idSchema, version: versionSchema }),
   z.object({ action: z.literal('queue'), id: idSchema, version: versionSchema }),
-  z.object({ action: z.literal('undo'), id: idSchema }),
-  z.object({ action: z.literal('check'), id: idSchema }),
-  z.object({ action: z.literal('recover'), id: idSchema, checkedSent: z.literal(true) }),
+  z.object({ action: z.literal('undo'), id: idSchema, version: versionSchema }),
+  z.object({ action: z.literal('check'), id: idSchema, version: versionSchema }),
+  z.object({
+    action: z.literal('recover'),
+    id: idSchema,
+    version: versionSchema,
+    checkedSent: z.literal(true),
+  }),
   z.object({
     action: z.literal('removeAttachment'),
     id: idSchema,
@@ -120,13 +125,13 @@ export const POST: RequestHandler = async ({ request, url }) => {
         outboxWorker().wake();
         break;
       case 'undo':
-        draft = undoQueuedDraft(db, command.id);
+        draft = undoQueuedDraft(db, command.id, command.version);
         break;
       case 'check':
-        draft = await checkUncertainDraft(db, command.id);
+        draft = await checkUncertainDraft(db, command.id, command.version);
         break;
       case 'recover':
-        draft = returnUncertainToDraft(db, command.id);
+        draft = returnUncertainToDraft(db, command.id, command.version);
         break;
       case 'removeAttachment':
         draft = removeDraftAttachment(db, command.id, command.version, command.attachmentId);

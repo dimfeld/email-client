@@ -163,7 +163,9 @@ The client commits each page to SQLite. It prunes older mail after a full sync. 
 
 Allow server-sent events through the proxy without buffering. The stream sends scope names only. The first event on each connection requests a full revision check. The app combines events that arrive together and downloads only changed data. Polling also covers changes from separate processes and servers without streaming support. APNs alerts operate independently.
 
-The v1 draft contract uses one UUID per draft and the web editor's integer version. A save without a version creates a draft. The client must supply the current version to change, discard or queue an existing draft. An attachment with `onServer: true` references a file in that draft by UUID. New files carry base64 data. A save with an explicit file list removes omitted files. An absent list keeps all files. Save and queue requests use separate persistent request IDs. The device records the saved version before it requests delivery.
+The v1 draft contract uses one UUID per draft and the web editor's integer version. A save without a version creates a draft. The client must supply the current version to change, discard or queue an existing draft. An attachment with `onServer: true` references a file in that draft by UUID. New files carry base64 data. A save with an explicit file list removes omitted files. An absent list keeps all files.
+
+Save and queue requests use separate persistent request IDs. The device records the saved version before it requests delivery. Undo Send and recovery apply only to the version you reviewed. For a local send, the server records the queued version with the request ID. If another device queues a new version, open Drafts to review it.
 
 ## Mail notifications
 

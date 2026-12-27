@@ -269,7 +269,7 @@ export function submitMail(
         );
       }
       const queued = await queueDraft(db, draft.id, draft.version, UNDO_SEND_SECONDS);
-      record.save();
+      record.save(queued.version);
       return delivery(queued);
     } catch (error) {
       const current = getDraft(db, draft.id);
@@ -287,7 +287,10 @@ export function deliveryStatus(db: DatabaseSync, ids: string[]) {
 }
 
 export function undoSubmission(db: DatabaseSync, id: string) {
-  if (!db.prepare('SELECT 1 FROM native_receipts WHERE id = ?').get(id))
-    throw new DraftError('The server has no record of this send.', 404);
-  return delivery(undoQueuedDraft(db, id));
+  const record = db.prepare('SELECT result_id FROM native_receipts WHERE id = ?').get(id);
+  if (!record) throw new DraftError('The server has no record of this send.', 404);
+  // Older receipts have no version. The same draft may have been queued again.
+  if (record.result_id == null)
+    throw new DraftError('Review this message in Drafts before you undo the send.', 409);
+  return delivery(undoQueuedDraft(db, id, Number(record.result_id)));
 }

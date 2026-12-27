@@ -497,14 +497,14 @@ export async function queueDraft(
   publishStateChange('drafts');
   return getDraft(database, id);
 }
-export function undoQueuedDraft(database: DatabaseSync, id: string): Draft {
+export function undoQueuedDraft(database: DatabaseSync, id: string, version: number): Draft {
   const result = database
     .prepare(
-      "UPDATE email_drafts SET status = 'draft', send_at = NULL, raw_message = NULL, version = version + 1, updated_at = ? WHERE id = ? AND status = 'queued'"
+      "UPDATE email_drafts SET status = 'draft', send_at = NULL, raw_message = NULL, version = version + 1, updated_at = ? WHERE id = ? AND status = 'queued' AND version = ?"
     )
-    .run(new Date().toISOString(), id);
+    .run(new Date().toISOString(), id, version);
   if (!result.changes)
-    throw new DraftError('Sending has started. This message can no longer be recalled.', 409);
+    throw new DraftError('You can no longer undo this send. Check Drafts and Sent mail.', 409);
   publishStateChange('drafts');
   return getDraft(database, id);
 }
@@ -529,20 +529,21 @@ export async function sendNextDraft(
   const draft = rowToDraft(database, row);
   const account = listAccounts(database).find((item) => item.email === draft.accountEmail);
   if (!account?.refreshToken || !account.enabled) {
-    database
+    const failed = database
       .prepare(
-        "UPDATE email_drafts SET status = 'failed', error = 'Reconnect and enable the sending account before sending again.' WHERE id = ? AND status = 'queued'"
+        "UPDATE email_drafts SET status = 'failed', error = 'Reconnect and enable the sending account before sending again.' WHERE id = ? AND status = 'queued' AND version = ?"
       )
-      .run(draft.id);
-    publishStateChange('drafts');
+      .run(draft.id, draft.version);
+    if (failed.changes) publishStateChange('drafts');
     return true;
   }
   const claimed = database
     .prepare(
-      "UPDATE email_drafts SET status = 'sending', version = version + 1 WHERE id = ? AND status = 'queued'"
+      "UPDATE email_drafts SET status = 'sending', version = version + 1 WHERE id = ? AND status = 'queued' AND version = ?"
     )
-    .run(draft.id);
+    .run(draft.id, draft.version);
   if (!claimed.changes) return true;
+  const sendingVersion = draft.version + 1;
   publishStateChange('drafts');
   try {
     const source = draft.sourceEmailId ? getEmail(database, draft.sourceEmailId) : null;
@@ -569,9 +570,9 @@ export async function sendNextDraft(
     if (!sent.id) throw new Error('Google did not return the sent message ID.');
     database
       .prepare(
-        "UPDATE email_drafts SET status = 'sent', sent_gmail_id = ?, raw_message = NULL, error = NULL, updated_at = ? WHERE id = ?"
+        "UPDATE email_drafts SET status = 'sent', sent_gmail_id = ?, raw_message = NULL, error = NULL, updated_at = ? WHERE id = ? AND version = ? AND status IN ('sending', 'uncertain')"
       )
-      .run(sent.id, new Date().toISOString(), draft.id);
+      .run(sent.id, new Date().toISOString(), draft.id, sendingVersion);
     // Index the confirmed sent content without another network request.
     upsertEmails(database, account.email, [
       {
@@ -591,23 +592,29 @@ export async function sendNextDraft(
     // Sending is not idempotent. Do not automatically repeat an uncertain request.
     database
       .prepare(
-        "UPDATE email_drafts SET status = 'uncertain', error = ?, updated_at = ? WHERE id = ? AND status = 'sending'"
+        "UPDATE email_drafts SET status = 'uncertain', error = ?, updated_at = ? WHERE id = ? AND version = ? AND status = 'sending'"
       )
       .run(
         error instanceof Error ? error.message : String(error),
         new Date().toISOString(),
-        draft.id
+        draft.id,
+        sendingVersion
       );
   }
   publishStateChange('drafts');
   return true;
 }
+function deliveryChanged(): never {
+  throw new DraftError('The delivery status changed. Check Drafts and Sent mail.', 409);
+}
 export async function checkUncertainDraft(
   database: DatabaseSync,
   id: string,
+  version: number,
   request = googleApiRequest
 ): Promise<Draft> {
   const draft = getDraft(database, id);
+  if (draft.version !== version) deliveryChanged();
   if (draft.status !== 'uncertain' || !draft.messageId)
     throw new DraftError('This message does not need a send-status check.');
   const account = listAccounts(database).find((item) => item.email === draft.accountEmail);
@@ -617,25 +624,26 @@ export async function checkUncertainDraft(
     'https://gmail.googleapis.com/gmail/v1/users/me/messages',
     { params: { q: `in:sent rfc822msgid:${draft.messageId.replace(/[<>]/g, '')}` } }
   );
-  if (result.messages?.length)
-    database
-      .prepare(
-        "UPDATE email_drafts SET status = 'sent', sent_gmail_id = ?, error = NULL, raw_message = NULL WHERE id = ? AND status = 'uncertain' AND version = ?"
-      )
-      .run(result.messages[0].id, id, draft.version);
-  else
+  if (!result.messages?.length)
     throw new DraftError(
       'No sent copy was found yet. Check Gmail Sent mail before choosing “Return to draft”. Search results can take time to update.'
     );
+  const confirmed = database
+    .prepare(
+      "UPDATE email_drafts SET status = 'sent', sent_gmail_id = ?, error = NULL, raw_message = NULL WHERE id = ? AND status = 'uncertain' AND version = ?"
+    )
+    .run(result.messages[0].id, id, version);
+  if (!confirmed.changes) deliveryChanged();
   publishStateChange('drafts');
   return getDraft(database, id);
 }
-export function returnUncertainToDraft(database: DatabaseSync, id: string) {
-  database
+export function returnUncertainToDraft(database: DatabaseSync, id: string, version: number) {
+  const restored = database
     .prepare(
-      "UPDATE email_drafts SET status = 'draft', raw_message = NULL, send_at = NULL, version = version + 1, error = NULL WHERE id = ? AND status = 'uncertain'"
+      "UPDATE email_drafts SET status = 'draft', raw_message = NULL, send_at = NULL, version = version + 1, error = NULL WHERE id = ? AND status = 'uncertain' AND version = ?"
     )
-    .run(id);
+    .run(id, version);
+  if (!restored.changes) deliveryChanged();
   publishStateChange('drafts');
   return getDraft(database, id);
 }

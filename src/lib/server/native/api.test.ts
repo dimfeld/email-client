@@ -573,7 +573,7 @@ it('edits a web reply in place, round-trips files, and protects newer web change
   expect(mime.attachments.map((item) => item.content.toString())).toEqual(['spec', 'Hi']);
   expect((await api('drafts', edit)).status).toBe(409);
   expect(getDraft(db, mail.id)).toEqual(queued);
-  const undone = undoQueuedDraft(db, mail.id);
+  const undone = undoQueuedDraft(db, mail.id, queued.version);
   const newer = saveDraft(db, mail.id, undone.version, { ...undone, subject: 'Changed on web' });
   expect((await api('drafts', { ...edit, requestId: randomUUID(), mail: saved.mail })).status).toBe(
     409
@@ -688,6 +688,24 @@ it('queues a send once, supports undo, and never resends on replay', async () =>
   expect(await (await api('submit', input)).json()).toMatchObject({ status: 'draft' });
   expect(getDraft(db, input.id).status).toBe('draft');
   expect(calls).toHaveLength(0);
+});
+
+it('does not let an old device undo a newer send from the web', async () => {
+  const input = { ...message, id: randomUUID() };
+  expect((await api('submit', input)).ok).toBeTrue();
+  const initial = getDraft(db, input.id);
+  const undone = undoQueuedDraft(db, input.id, initial.version);
+  const edited = saveDraft(db, input.id, undone.version, { ...undone, subject: 'Revised on web' });
+  const queued = await queueDraft(db, input.id, edited.version, 10);
+  // A retry after a lost response cannot transfer the old send receipt to this send.
+  await api('submit', input);
+  expect((await api('undo', { id: input.id })).status).toBe(409);
+  db.prepare('UPDATE native_receipts SET result_id = NULL WHERE id = ?').run(input.id);
+  expect((await api('undo', { id: input.id })).status).toBe(409);
+  expect(getDraft(db, input.id)).toEqual(queued);
+  expect(
+    (await api('drafts', { action: 'undo', id: input.id, version: queued.version })).ok
+  ).toBeTrue();
 });
 
 it('preserves uncertain delivery and does not silently retry Gmail', async () => {
