@@ -42,6 +42,7 @@ struct CachedMail: Sendable {
     var rows: [ThreadID: ThreadSummary] = [:]
     var library: Library?
     var pending: [PendingChange] = []
+    var newTodos: [PendingNewTodo] = []
     var drafts: [LocalDraft] = []
     var files = Set<FileRequest>()
     var fileBytes: Int64 = 0
@@ -61,6 +62,12 @@ struct CachedMail: Sendable {
         }
         .sorted(by: folder.ordered)
     }
+}
+
+struct PendingNewTodo: Codable, Identifiable, Sendable {
+    let id: UUID
+    let item: Todo
+    var error: String?
 }
 
 // Keep summaries in memory. Message bodies, the full-text index, downloaded files and
@@ -94,6 +101,7 @@ actor MailCache {
         try db.save(info, for: "info")
         var state = CachedMail(info: info)
         state.pending = try db.value([PendingChange].self, for: "pending") ?? []
+        state.newTodos = try db.value([PendingNewTodo].self, for: "newTodos") ?? []
         state.drafts = try db.value([LocalDraft].self, for: "drafts") ?? []
         state.library = try db.value(Library.self, for: "library")
         try db.transaction { try OrganizerIndex.update(from: nil, to: state.library, in: db) }
@@ -309,6 +317,39 @@ actor MailCache {
             try store(raw, in: &next)
         }
         return item
+    }
+
+    func enqueueNotification(_ item: PendingChange) throws {
+        guard !state.pending.contains(where: { $0.id == item.id }) else { return }
+        let thread = try original(item.change.thread)
+        try update { next in
+            next.pending.append(item)
+            try db.save(next.pending, for: "pending")
+            if let thread { try store(thread, in: &next) }
+        }
+    }
+
+    func queueNewTodo(_ item: PendingNewTodo) throws {
+        guard !state.newTodos.contains(where: { $0.id == item.id }) else { return }
+        try update { next in
+            next.newTodos.append(item)
+            try db.save(next.newTodos, for: "newTodos")
+        }
+    }
+
+    func finishNewTodo(_ id: UUID) throws {
+        try update { next in
+            next.newTodos.removeAll { $0.id == id }
+            try db.save(next.newTodos, for: "newTodos")
+        }
+    }
+
+    func markNewTodo(_ id: UUID, error: String?) throws {
+        guard let index = state.newTodos.firstIndex(where: { $0.id == id }) else { return }
+        try update { next in
+            next.newTodos[index].error = error
+            try db.save(next.newTodos, for: "newTodos")
+        }
     }
 
     // Commit the entire selection once. Each thread retains an independent

@@ -181,3 +181,23 @@ Save and queue requests use separate persistent request IDs. The device records 
 The server groups incoming messages after 15 seconds without a new message. The alert shows the latest sender, subject, and preview. It also shows how many other messages arrived in that group. Apple receives these details in the push payload. Use your system notification settings to control when previews appear on screen.
 
 On iPhone and iPad, the Home Screen badge counts unread Important and Useful messages in the inbox across all connected accounts. It counts each message in a conversation and clears when the count reaches zero. Turn on **New Mail Notifications** in the app and allow **Badges** in the system notification settings.
+
+Expand a mail alert to archive the latest message, mark it read, snooze it for one hour, or add a linked to-do. The app saves these actions in its offline queue. Review them in **Settings → Pending Changes**. A grouped alert applies the action to the latest message in the group.
+
+On iPhone and iPad, iOS can wake Email Check to sync saved mail and pending changes. Allow **Background App Refresh** in iOS Settings. iOS chooses when to run the refresh. **Work Offline** pauses syncing, including background refresh.
+
+For a single message with an authenticated sender, the notification service can use a synced Google contact photo. iOS can apply its person-based Focus rules to these communication notifications. Grouped alerts use the regular mail notification. The conversation list, reader and contacts use the server's avatar lookup for contact photos and domain icons.
+
+## iPhone and iPad integrations
+
+- From another app, select **Share → Email Check**, then choose **New Email**, **New Note** or **New To-do**. Open Email Check and select the item in **Shared Items** to finish the import. Email files become draft attachments. Note and to-do files stay on the device and open from the item's detail view.
+- In Shortcuts, use **New To-do** or **Show Important Mail**. Both shortcuts also work through Siri. You can assign them to an Action button on a supported iPhone.
+- Use Spotlight to find saved mail, notes and contacts. Search results open the item in Email Check. Control indexing with **Show Saved Items in Spotlight** in app settings.
+- From a dated item in a message, open **Add to Apple Apps** to copy it to Apple Calendar or Apple Reminders. Grant access when iOS asks.
+- A `mailto:` link opens a draft with the addresses, subject and body from the link. The draft opens for review before sending.
+
+### Sign the extensions and enable default mail
+
+Register the app and both extension identifiers with your Apple developer team. Assign App Group `group.com.dimfeld.EmailCheck` to `com.dimfeld.EmailCheck` and `com.dimfeld.EmailCheck.Share`. Turn on Communication Notifications for the main app and `com.dimfeld.EmailCheck.NotificationService`. Use provisioning profiles that include the configured capabilities.
+
+To make the app available as an iOS default email client, the Apple Developer Account Holder must obtain the [managed default email entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.mail-client). After approval, set `EMAIL_CHECK_IOS_ENTITLEMENTS` to `Config/EmailCheck-DefaultMail.entitlements` in the iOS build. Install the signed app and select it as the default email app in iOS Settings.

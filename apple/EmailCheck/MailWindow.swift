@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+    import UIKit
+#endif
 
 enum Organizer: String, CaseIterable, Identifiable {
     case todos = "To-dos"
@@ -27,6 +30,7 @@ enum Panel: Identifiable {
     case importance(TodoSource)
     #if os(iOS)
         case chat(ChatContext?)
+        case shared
     #endif
     case compose(OutgoingMail)
     case snooze(ThreadSummary)
@@ -39,6 +43,7 @@ enum Panel: Identifiable {
         case .importance(let source): "importance" + source.thread.storageKey + "/" + source.message
         #if os(iOS)
             case .chat: "chat"
+            case .shared: "shared"
         #endif
         case .compose(let mail): mail.id.uuidString
         case .snooze(let row): "snooze" + row.id.storageKey
@@ -171,14 +176,20 @@ final class MailNavigation {
         if targets.contains(where: { $0.thread == selected }) { selected = nil }
         selection.clear()
         Task {
-            if let group = await box.undoableChanges(action, targets: targets) { undoableChange = group }
+            if let group = await box.undoableChanges(action, targets: targets) {
+                undoableChange = group
+                mailActionFeedback(action)
+            }
         }
     }
 
-    func compose(in box: Mailbox) {
+    func composeAccount(in box: Mailbox) -> String? {
         let available = box.state.info.accounts
-        let sender = account ?? available.first(where: \.connected)?.email ?? available.first?.email
-        guard let sender else { return }
+        return account ?? available.first(where: \.connected)?.email ?? available.first?.email
+    }
+
+    func compose(in box: Mailbox) {
+        guard let sender = composeAccount(in: box) else { return }
         panel = .compose(OutgoingMail(account: sender))
     }
 
@@ -194,6 +205,7 @@ final class MailNavigation {
             Task {
                 if let item = await box.undoableChange(action, thread: row.id) {
                     undoableChange = ChangeGroup([item])
+                    mailActionFeedback(action)
                 } else if wasSelected && selected == destination {
                     selected = row.id
                 }
@@ -201,7 +213,8 @@ final class MailNavigation {
             return
         }
         Task {
-            await box.change(action, thread: row.id, until: until)
+            guard await box.change(action, thread: row.id, until: until) else { return }
+            mailActionFeedback(action)
             if selected == row.id, search.isEmpty,
                 let updated = box.state.rows[row.id],
                 folder?.includes(updated, pinned: box.state.info.pinned) == false
@@ -209,6 +222,14 @@ final class MailNavigation {
                 selected = nil
             }
         }
+    }
+
+    private func mailActionFeedback(_ action: MailAction) {
+        #if os(iOS)
+            if action == .archive || action == .snooze {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        #endif
     }
 }
 
@@ -247,6 +268,10 @@ extension MailFolder {
 }
 
 struct MailWindow: View {
+    @Environment(AppSession.self) private var session
+    #if os(iOS)
+        @Environment(\.scenePhase) private var scenePhase
+    #endif
     @Environment(Mailbox.self) private var box
     #if os(iOS)
         @Environment(\.horizontalSizeClass) private var sizeClass
@@ -317,7 +342,36 @@ struct MailWindow: View {
                 box.alert = error.localizedDescription
             }
         }
+        .task(id: session.route?.id) {
+            guard let route = session.route else { return }
+            defer { if session.route?.id == route.id { session.route = nil } }
+            switch route.destination {
+            case .important:
+                navigation.panel = nil
+                navigation.account = nil
+                navigation.destination = .mail(.important)
+                navigation.search = ""
+                navigation.filter = .all
+                navigation.compactColumn = .content
+            case .compose(let draft):
+                if box.state.info.accounts.isEmpty { await box.refresh() }
+                guard let account = navigation.composeAccount(in: box) else {
+                    box.alert = "Connect a mail account before composing."
+                    return
+                }
+                navigation.panel = .compose(draft.mail(account: account))
+            case .spotlight(let target):
+                await target.open(in: navigation, box: box)
+            }
+        }
         #if os(iOS)
+            .task(id: scenePhase) {
+                if scenePhase == .active, navigation.panel == nil, session.route == nil,
+                    let pending = try? SharedDrop.pending(), !pending.isEmpty
+                {
+                    navigation.panel = .shared
+                }
+            }
             .onGeometryChange(for: Bool.self) {
                 $0.size.width < 1020
             } action: {
@@ -477,6 +531,7 @@ struct MailWindow: View {
                     }.panelSize()
                 #if os(iOS)
                     case .chat(let context): ChatPanel(initial: context, chat: navigation.chat)
+                    case .shared: SharedImports()
                 #endif
                 case .drafts: DraftsView()
                 case .compose(let mail): ComposerView(mail: mail)

@@ -6,11 +6,50 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		131000000000000000000008 /* EmailCheckShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 131000000000000000000001 /* EmailCheckShare.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		132000000000000000000008 /* EmailCheckNotificationService.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 132000000000000000000001 /* EmailCheckNotificationService.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		269D86EA30E1020D0072EF80 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 12D000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 131000000000000000000004;
+			remoteInfo = EmailCheckShare;
+		};
+		269D86EB30E1020D0072EF80 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 12D000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 132000000000000000000004;
+			remoteInfo = EmailCheckNotificationService;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		133000000000000000000002 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				131000000000000000000008 /* EmailCheckShare.appex in Embed App Extensions */,
+				132000000000000000000008 /* EmailCheckNotificationService.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		12A000000000000000000001 /* Email Check.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "Email Check.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		12A000000000000000000002 /* Config/App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/App.xcconfig; sourceTree = "<group>"; };
 		12A000000000000000000003 /* Config/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
 		12A000000000000000000004 /* Config/EmailCheck.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Config/EmailCheck.entitlements; sourceTree = "<group>"; };
+		131000000000000000000001 /* EmailCheckShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = EmailCheckShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		132000000000000000000001 /* EmailCheckNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = EmailCheckNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -22,6 +61,21 @@
 		12B000000000000000000002 /* Sources/EmailCheckCore */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Sources/EmailCheckCore;
+			sourceTree = "<group>";
+		};
+		131000000000000000000002 /* ShareExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ShareExtension;
+			sourceTree = "<group>";
+		};
+		132000000000000000000002 /* NotificationService */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NotificationService;
+			sourceTree = "<group>";
+		};
+		133000000000000000000001 /* IntegrationSupport */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = IntegrationSupport;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -45,6 +99,9 @@
 				12A000000000000000000002 /* Config/App.xcconfig */,
 				12A000000000000000000003 /* Config/Info.plist */,
 				12A000000000000000000004 /* Config/EmailCheck.entitlements */,
+				131000000000000000000002 /* ShareExtension */,
+				132000000000000000000002 /* NotificationService */,
+				133000000000000000000001 /* IntegrationSupport */,
 				12C000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -52,6 +109,8 @@
 		12C000000000000000000002 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				131000000000000000000001 /* EmailCheckShare.appex */,
+				132000000000000000000001 /* EmailCheckNotificationService.appex */,
 				12A000000000000000000001 /* Email Check.app */,
 			);
 			name = Products;
@@ -66,20 +125,61 @@
 			buildPhases = (
 				12E000000000000000000001 /* Sources */,
 				12E000000000000000000002 /* Frameworks */,
+				133000000000000000000002 /* Embed App Extensions */,
 				12E000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				131000000000000000000009 /* PBXTargetDependency */,
+				132000000000000000000009 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				12B000000000000000000001 /* EmailCheck */,
+				12B000000000000000000002 /* Sources/EmailCheckCore */,
+				133000000000000000000001 /* IntegrationSupport */,
+			);
+			name = EmailCheck;
+			productName = EmailCheck;
+			productReference = 12A000000000000000000001 /* Email Check.app */;
+			productType = "com.apple.product-type.application";
+		};
+		131000000000000000000004 /* EmailCheckShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 131000000000000000000005 /* Build configuration list for PBXNativeTarget "EmailCheckShare" */;
+			buildPhases = (
+				131000000000000000000003 /* Sources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				12B000000000000000000001 /* EmailCheck */,
-				12B000000000000000000002 /* Sources/EmailCheckCore */,
+				131000000000000000000002 /* ShareExtension */,
+				133000000000000000000001 /* IntegrationSupport */,
 			);
-			name = EmailCheck;
-			productName = EmailCheck;
-			productReference = 12A000000000000000000001 /* Email Check.app */;
-			productType = "com.apple.product-type.application";
+			name = EmailCheckShare;
+			productName = EmailCheckShare;
+			productReference = 131000000000000000000001 /* EmailCheckShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		132000000000000000000004 /* EmailCheckNotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 132000000000000000000005 /* Build configuration list for PBXNativeTarget "EmailCheckNotificationService" */;
+			buildPhases = (
+				132000000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				132000000000000000000002 /* NotificationService */,
+			);
+			name = EmailCheckNotificationService;
+			productName = EmailCheckNotificationService;
+			productReference = 132000000000000000000001 /* EmailCheckNotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -104,6 +204,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				131000000000000000000004 /* EmailCheckShare */,
+				132000000000000000000004 /* EmailCheckNotificationService */,
 				12D000000000000000000001 /* EmailCheck */,
 			);
 		};
@@ -127,7 +229,36 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		131000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		132000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		131000000000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = 131000000000000000000004 /* EmailCheckShare */;
+			targetProxy = 269D86EA30E1020D0072EF80 /* PBXContainerItemProxy */;
+		};
+		132000000000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = 132000000000000000000004 /* EmailCheckNotificationService */;
+			targetProxy = 269D86EB30E1020D0072EF80 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		12F100000000000000000001 /* Debug */ = {
@@ -166,6 +297,90 @@
 			};
 			name = Release;
 		};
+		131000000000000000000006 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/ShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/ShareExtension.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dimfeld.EmailCheck.Share;
+				PRODUCT_NAME = EmailCheckShare;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		131000000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/ShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/ShareExtension.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dimfeld.EmailCheck.Share;
+				PRODUCT_NAME = EmailCheckShare;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		132000000000000000000006 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/NotificationService.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dimfeld.EmailCheck.NotificationService;
+				PRODUCT_NAME = EmailCheckNotificationService;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		132000000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/NotificationService.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dimfeld.EmailCheck.NotificationService;
+				PRODUCT_NAME = EmailCheckNotificationService;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -183,6 +398,24 @@
 			buildConfigurations = (
 				12F100000000000000000003 /* Debug */,
 				12F100000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		131000000000000000000005 /* Build configuration list for PBXNativeTarget "EmailCheckShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				131000000000000000000006 /* Debug */,
+				131000000000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		132000000000000000000005 /* Build configuration list for PBXNativeTarget "EmailCheckNotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				132000000000000000000006 /* Debug */,
+				132000000000000000000007 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

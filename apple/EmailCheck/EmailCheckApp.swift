@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreSpotlight
 
 @main
 struct EmailCheckApp: App {
@@ -7,7 +8,7 @@ struct EmailCheckApp: App {
     #else
         @UIApplicationDelegateAdaptor(ApplePushDelegate.self) private var pushDelegate
     #endif
-    @State private var session = AppSession()
+    @State private var session = AppSession.shared
 
     var body: some Scene {
         #if os(macOS)
@@ -24,6 +25,9 @@ struct EmailCheckApp: App {
         #else
             WindowGroup {
                 RootView().environment(session)
+            }
+            .backgroundTask(.appRefresh(BackgroundMailRefresh.identifier)) {
+                await BackgroundMailRefresh.run()
             }
         #endif
     }
@@ -93,6 +97,7 @@ struct RootView: View {
     @State private var confirmReset = false
     @State private var sceneID = UUID()
     @State private var networkAvailable = false
+    @AppStorage(SavedMailSpotlight.preference) private var indexSavedItems = true
 
     #if os(iOS)
         private var badgeCount: Int? {
@@ -170,7 +175,30 @@ struct RootView: View {
             }
         }
         .task { await session.restore() }
+        .task(id: session.mailbox?.state.revision) {
+            guard let box = session.mailbox else { return }
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            SavedMailSpotlight.shared.update(box.state)
+        }
+        .onChange(of: indexSavedItems) {
+            SavedMailSpotlight.shared.update(session.mailbox?.state)
+        }
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            if let target = SpotlightTarget(activity: activity) {
+                session.route = AppRoute(destination: .spotlight(target))
+            }
+        }
+        .onOpenURL { url in
+            if let draft = MailtoDraft(url: url) {
+                session.route = AppRoute(destination: .compose(draft))
+            }
+        }
         #if os(iOS)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background, let box = session.mailbox, !box.state.info.workOffline {
+                    BackgroundMailRefresh.schedule()
+                }
+            }
             .onChange(of: badgeCount, initial: true) { _, count in
                 if let count { ApplePush.shared.setBadgeCount(count) }
             }

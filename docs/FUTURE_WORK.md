@@ -16,7 +16,7 @@ Expose safe read operations through an MCP server. Initial tools could list rais
 
 ## Apple notifications
 
-Add background updates and notifications for important messages. Let the user select the accounts and categories that can send notifications.
+Let the user select which accounts and categories can send notifications. The iOS app already uses scheduled background refresh to sync saved mail and pending changes.
 
 ## Preload messages before they open
 

@@ -1,10 +1,12 @@
 import { nativeState } from './native/schema';
-import { sign } from 'node:crypto';
+import { randomUUID, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { connect } from 'node:http2';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { senderName } from '$lib/mail-list';
+import { senderAddress } from '$lib/remote-images';
+import { contactPhoto } from './avatars';
 import { countUnreadUsefulInbox, getDatabase } from './db';
 import { subscribeStateChanges } from './state-events';
 import type { IncomingEmail } from './types';
@@ -42,14 +44,32 @@ function line(value: string, limit: number) {
 
 type Arrival = { email: IncomingEmail; accountEmail: string };
 
-export function appleMailPayload(emails: Arrival[], serverId: string) {
+function authenticatedAddress(email: IncomingEmail): string | undefined {
+  const address = senderAddress(email.from ?? '')?.toLowerCase();
+  const results = email.headers?.['authentication-results'] ?? '';
+  if (!address || !/^mx\.google\.com\s*;/i.test(results)) return;
+  const domain = results.match(/;\s*dmarc=pass\b[^;]*\bheader\.from=([a-z0-9.-]+)/i)?.[1];
+  if (domain?.toLowerCase() === address.split('@').at(-1)) return address;
+}
+
+export function appleMailPayload(emails: Arrival[], serverId: string, db?: DatabaseSync) {
   const { email: latest, accountEmail } = emails.at(-1)!;
+  // Person-based Focus rules use the sender's identity. Use Gmail's inbound
+  // authentication result and leave unauthenticated mail as an ordinary alert.
+  const sender = emails.length === 1 ? authenticatedAddress(latest) : undefined;
+  const photo = sender && db ? contactPhoto(db, accountEmail, sender) : null;
   return JSON.stringify({
     serverId,
     account: accountEmail.trim().toLowerCase(),
     key: latest.threadId ? 't:' + latest.threadId : 'm:' + latest.id,
     message: latest.id,
+    actionIds: Object.fromEntries(
+      ['archive', 'mark-read', 'snooze', 'add-todo'].map((action) => [action, randomUUID()])
+    ),
+    ...(sender ? { sender, ...(photo ? { photo } : {}) } : {}),
     aps: {
+      category: 'mail-triage',
+      ...(sender ? { 'mutable-content': 1 } : {}),
       alert: {
         title: line(senderName(latest.from ?? '') || 'New mail', 100),
         subtitle: line(latest.subject || '(no subject)', 160),
@@ -70,7 +90,7 @@ let provider: { settings: string; token: string; created: number } | undefined;
 
 export async function sendAppleMail(db: DatabaseSync, emails: Arrival[]) {
   if (!emails.length || !settings()) return;
-  await sendApplePush(db, () => appleMailPayload(emails, nativeState(db).serverId));
+  await sendApplePush(db, () => appleMailPayload(emails, nativeState(db).serverId, db));
 }
 
 export function sendAppleTest(db: DatabaseSync) {

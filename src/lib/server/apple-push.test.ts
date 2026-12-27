@@ -33,6 +33,30 @@ test('a burst shows the latest preview and opens the latest message', () => {
     message: 'latest',
     serverId: 'server',
   });
+  expect(payload.aps.category).toBe('mail-triage');
+  expect(new Set(Object.values(payload.actionIds)).size).toBe(4);
+  expect(payload.sender).toBeUndefined();
+});
+
+test('a single alert identifies a sender only when Gmail reports aligned DMARC', () => {
+  const from = 'Dana <dana@example.com>';
+  const payload = (result: string) =>
+    JSON.parse(
+      appleMailPayload(
+        [
+          {
+            accountEmail: 'me@example.com',
+            email: { id: 'mail', from, headers: { 'authentication-results': result } },
+          },
+        ],
+        'server'
+      )
+    );
+  expect(
+    payload('mx.google.com; dkim=pass; dmarc=pass (p=NONE) header.from=example.com')
+  ).toMatchObject({ sender: 'dana@example.com', aps: { 'mutable-content': 1 } });
+  expect(payload('mx.google.com; dmarc=pass header.from=another.example').sender).toBeUndefined();
+  expect(payload('unknown.example; dmarc=pass header.from=example.com').sender).toBeUndefined();
 });
 
 test('badge updates count unread inbox messages across accounts and clear at zero', async () => {

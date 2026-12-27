@@ -26,7 +26,8 @@ struct ContactsList: View {
                         ForEach(group.contacts) { person in
                             NavigationLink(value: person.id) {
                                 HStack(spacing: 10) {
-                                    SenderAvatar(name: person.name)
+                                    SenderAvatar(name: person.name,
+                                        source: AvatarSource(account: person.accountEmail, header: person.emails.first ?? ""))
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(person.name).font(.headline).lineLimit(1)
                                         if !person.displayName.isEmpty, let org = person.organization,
@@ -81,7 +82,9 @@ struct ContactDetail: View {
         ScrollView {
             VStack(spacing: 22) {
                 VStack(spacing: 8) {
-                    SenderAvatar(name: person.name, large: true).padding(7)
+                    SenderAvatar(name: person.name, large: true,
+                        source: AvatarSource(account: person.accountEmail, header: person.emails.first ?? ""))
+                        .padding(7)
                     Text(person.name).font(.title.bold()).multilineTextAlignment(.center)
                     if let company = person.organization, !company.isEmpty, company != person.name {
                         Text(company).font(.title3).foregroundStyle(.secondary)

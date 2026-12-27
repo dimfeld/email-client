@@ -109,6 +109,7 @@ it('disables the API by default, authenticates before reading mail and binds ope
     'events',
     'invitation',
     'attachment',
+    'avatar',
     'list',
     'domains',
     'importance',
@@ -129,6 +130,22 @@ it('disables the API by default, authenticates before reading mail and binds ope
   expect((await api('threads', { ids: Array(26).fill(id) })).status).toBe(400);
   expect((await api('unknown')).status).toBe(404);
   expect(calls).toHaveLength(0);
+});
+
+it('serves cached sender avatars through the native API', async () => {
+  db.prepare('INSERT INTO avatar_images VALUES (?, ?, ?, ?)').run(
+    'https://example.com/apple-touch-icon.png',
+    'image/png',
+    new Uint8Array([1, 2, 3]),
+    Date.now() + 5000
+  );
+  const image = await api('avatar', { account, address: 'Sender@Example.COM' });
+  expect(image.status).toBe(200);
+  expect(image.headers.get('content-type')).toBe('image/png');
+  expect(image.headers.get('cache-control')).toContain('no-store');
+  expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+  const missing = await api('avatar', { account, address: 'someone@gmail.com' });
+  expect(missing.status).toBe(404);
 });
 
 it('wakes a native client on a second client write and on every reconnect', async () => {

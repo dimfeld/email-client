@@ -406,15 +406,19 @@ export function normalizeGmailMessage(value: unknown): IncomingEmail {
   };
   if (typeof message.id !== 'string') throw new Error('A Gmail message did not include an id.');
   const payload = message.payload ?? {};
+  const authentication = header(payload, 'authentication-results');
   return {
     id: message.id,
     threadId: typeof message.threadId === 'string' ? message.threadId : undefined,
     from: header(payload, 'from'),
-    headers: Object.fromEntries(
-      (payload.headers ?? []).flatMap((item) =>
-        item.name && item.value ? [[item.name.toLowerCase(), item.value]] : []
-      )
-    ),
+    headers: {
+      ...Object.fromEntries(
+        (payload.headers ?? []).flatMap((item) =>
+          item.name && item.value ? [[item.name.toLowerCase(), item.value]] : []
+        )
+      ),
+      ...(authentication ? { 'authentication-results': authentication } : {}),
+    },
     to: header(payload, 'to'),
     subject: header(payload, 'subject'),
     date:

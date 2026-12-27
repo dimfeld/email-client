@@ -5,6 +5,9 @@ struct SenderAvatar: View {
     let name: String
     var unread = false
     var large = false
+    var source: AvatarSource?
+    @Environment(Mailbox.self) private var box
+    @State private var photo: Data?
     @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = 35
     @Environment(\.backgroundProminence) private var prominence
 
@@ -32,10 +35,15 @@ struct SenderAvatar: View {
     var body: some View {
         let size = min(diameter, 50) * (large ? 2 : 1)
         let color = prominence == .increased ? Color.primary : tint
-        Text(initials)
-            .font(font.weight(.semibold))
-            .lineLimit(1).minimumScaleFactor(0.7)
-            .foregroundStyle(.primary)
+        ZStack {
+            Text(initials)
+                .font(font.weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(.primary)
+            if let photo, let image = platformImage(photo) {
+                image.resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+            }
+        }
             .frame(width: size, height: size)
             .background(color.opacity(0.18), in: Circle())
             .overlay(alignment: .topTrailing) {
@@ -46,6 +54,25 @@ struct SenderAvatar: View {
                 }
             }
             .accessibilityHidden(true)
+            .task(id: AvatarRequest(source: source, online: !box.offline)) {
+                guard let source else { return }
+                let data = await box.avatars.image(for: source, service: box.service, online: !box.offline)
+                if !Task.isCancelled { photo = data }
+            }
+            .onChange(of: source) { photo = nil }
+    }
+
+    private struct AvatarRequest: Hashable {
+        let source: AvatarSource?
+        let online: Bool
+    }
+
+    private func platformImage(_ data: Data) -> Image? {
+        #if os(macOS)
+            NSImage(data: data).map { Image(nsImage: $0) }
+        #else
+            UIImage(data: data).map { Image(uiImage: $0) }
+        #endif
     }
 }
 

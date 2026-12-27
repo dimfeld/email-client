@@ -96,6 +96,11 @@ protocol MailService: Sendable, DraftService {
     func delivery(_ ids: [UUID]) async throws -> [Delivery]
     func undo(_ id: UUID) async throws -> Delivery
     func attachment(_ file: FileRequest) async throws -> Data
+    func avatar(_ source: AvatarSource) async throws -> Data?
+}
+
+extension MailService {
+    func avatar(_ source: AvatarSource) async throws -> Data? { nil }
 }
 
 // Keep the bearer token and POST bodies on the configured server.
@@ -284,5 +289,21 @@ struct ServerAPI: MailService {
 
     func attachment(_ file: FileRequest) async throws -> Data {
         try await request("attachment", file)
+    }
+
+    func avatar(_ source: AvatarSource) async throws -> Data? {
+        var request = try makeRequest("avatar", source)
+        request.timeoutInterval = 25
+        let (bytes, response) = try await Self.session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse else { throw MailError.invalidResponse }
+        if http.statusCode == 404 { return nil }
+        guard http.statusCode == 200, http.mimeType?.hasPrefix("image/") == true else {
+            throw MailError.invalidResponse
+        }
+        let limit = 256 * 1024
+        var image = Data()
+        for try await byte in bytes.prefix(limit + 1) { image.append(byte) }
+        return image.count <= limit ? image : nil
     }
 }

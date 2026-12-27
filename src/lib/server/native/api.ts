@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { getAttachmentRecord } from '../attachment-store';
 import { AttachmentUnavailableError, readAttachmentContent } from '../attachments';
+import { senderAvatar } from '../avatars';
 import { CalendarResponseError } from '../calendar-response';
 import { chatResponse } from '../chat-response';
 import type { ChatDependencies } from '../email-chat';
@@ -62,6 +63,16 @@ const attachmentInput = z.object({
   id: z.number().int().positive(),
   account: z.string(),
   message: z.string(),
+});
+const avatarInput = z.object({
+  account: z
+    .email()
+    .max(320)
+    .transform((address) => address.toLowerCase()),
+  address: z
+    .email()
+    .max(320)
+    .transform((address) => address.toLowerCase()),
 });
 
 type Dependencies = {
@@ -147,6 +158,13 @@ export async function handleNativeRequest(
       }
       case 'invitation':
         return json(await changeInvitation(db, invitationInput.parse(data), deps.google));
+      case 'avatar': {
+        const { account, address } = avatarInput.parse(data);
+        const image = await senderAvatar(account, address, db, true);
+        if (!image) return failure(404, 'No sender image is available.');
+        const contentType = image.headers.get('content-type')!;
+        return new Response(image.body, { headers: { ...headers, 'content-type': contentType } });
+      }
       case 'attachment': {
         const input = attachmentInput.parse(data);
         const record = getAttachmentRecord(db, input.id);

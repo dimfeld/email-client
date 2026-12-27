@@ -333,7 +333,8 @@ private struct MessageView: View {
                     withAnimation { expanded.toggle() }
                 } label: {
                     HStack(alignment: .center, spacing: 10) {
-                        SenderAvatar(name: message.sender)
+                        SenderAvatar(name: message.sender,
+                            source: AvatarSource(account: id.account, header: message.from))
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(message.isSent ? "You" : message.sender).font(.headline).lineLimit(2)
@@ -461,10 +462,14 @@ private struct MessageView: View {
                     if let due = item.dueAt ?? item.remindAt {
                         Text(due).font(.caption).foregroundStyle(.secondary)
                     }
-                    ExtractedTodoButton(
-                        item: item,
-                        source: TodoSource(
-                            account: id.account, key: id.key, message: message.id))
+                    let source = TodoSource(account: id.account, key: id.key, message: message.id)
+                    ExtractedTodoButton(item: item, source: source)
+                    #if os(iOS)
+                        let todo = Todo.extracted(item, source: source)
+                        if let day = todo.dueDate, let date = LocalDay.date(day, time: todo.dueTime) {
+                            CalendarExports(todo: todo, date: date)
+                        }
+                    #endif
                 }
             } icon: {
                 Image(systemName: symbol).foregroundStyle(Color.accentColor)

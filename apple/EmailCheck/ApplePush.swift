@@ -122,16 +122,37 @@ final class ApplePush {
 }
 
 final class ApplePushDelegate: NSObject, PushApplicationDelegate, UNUserNotificationCenterDelegate {
+    private static let archive = "archive"
+    private static let read = "mark-read"
+    private static let snooze = "snooze"
+    private static let todo = "add-todo"
+
+    private func configureNotifications() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([
+            UNNotificationCategory(
+                identifier: "mail-triage",
+                actions: [
+                    UNNotificationAction(identifier: Self.archive, title: "Archive"),
+                    UNNotificationAction(identifier: Self.read, title: "Mark Read"),
+                    UNNotificationAction(identifier: Self.snooze, title: "Snooze 1 Hour"),
+                    UNNotificationAction(identifier: Self.todo, title: "Add To-do"),
+                ],
+                intentIdentifiers: ["INSendMessageIntent"], options: [])
+        ])
+    }
+
     #if os(macOS)
         func applicationWillFinishLaunching(_ notification: Notification) {
-            UNUserNotificationCenter.current().delegate = self
+            configureNotifications()
         }
     #else
         func application(
             _ application: UIApplication,
             didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
         ) -> Bool {
-            UNUserNotificationCenter.current().delegate = self
+            configureNotifications()
             return true
         }
     #endif
@@ -144,9 +165,50 @@ final class ApplePushDelegate: NSObject, PushApplicationDelegate, UNUserNotifica
               let account = info["account"] as? String,
               let key = info["key"] as? String,
               let message = info["message"] as? String else { return }
-        await MainActor.run {
-            ApplePush.shared.destination = .init(
-                serverId: serverId, source: TodoSource(account: account, key: key, message: message))
+        let source = TodoSource(account: account, key: key, message: message)
+        let identifier = response.actionIdentifier
+        if identifier == UNNotificationDefaultActionIdentifier {
+            await MainActor.run {
+                ApplePush.shared.destination = .init(serverId: serverId, source: source)
+            }
+            return
+        }
+        let content = response.notification.request.content
+        let subject = content.subtitle.isEmpty ? "Follow up on email" : content.subtitle
+        let actionIDs = info["actionIds"] as? [String: String]
+        let id = actionIDs?[identifier].flatMap(UUID.init(uuidString:)) ?? UUID()
+        let action: MailAction?
+        switch identifier {
+        case Self.archive: action = .archive
+        case Self.read: action = .markRead
+        case Self.snooze: action = .snooze
+        case Self.todo: action = nil
+        default: return
+        }
+        await Self.queue(action, id: id, source: source, serverId: serverId, subject: subject)
+    }
+
+    @MainActor
+    private static func queue(
+        _ action: MailAction?, id: UUID, source: TodoSource, serverId: String, subject: String
+    ) async {
+        let session = AppSession.shared
+        await session.restore()
+        guard let box = session.mailbox, box.state.info.serverId == serverId else { return }
+        do {
+            if let action {
+                let wakeAt = action == .snooze ? Int64(Date.now.addingTimeInterval(3600).timeIntervalSince1970 * 1000) : nil
+                let change = MailChange(
+                    id: id, thread: source.thread, messages: [source.message], action: action, wakeAt: wakeAt)
+                try await box.cache.enqueueNotification(PendingChange(change: change, subject: subject))
+            } else {
+                let todo = Todo(id: 0, title: subject, source: source)
+                try await box.cache.queueNewTodo(PendingNewTodo(id: id, item: todo))
+            }
+            await box.reload()
+            await box.refresh()
+        } catch {
+            box.alert = error.localizedDescription
         }
     }
 

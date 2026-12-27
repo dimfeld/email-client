@@ -80,6 +80,7 @@ struct TodoDetail: View {
 }
 
 private struct EditorFrame<Item: OrganizerItem, Content: View>: View {
+    @Environment(AppSession.self) private var session
     let library: Library
     let kind: Organizer
     let browser: ItemBrowser<Item>
@@ -114,6 +115,11 @@ private struct EditorFrame<Item: OrganizerItem, Content: View>: View {
                         )
                     )
                     .disabled(readOnly || deleting || copying || editor.replacing)
+                    #if os(iOS)
+                        if let createdAt = editor.original.createdAt {
+                            SharedOrganizerFiles(kind: kind, id: editor.original.id, createdAt: createdAt)
+                        }
+                    #endif
                 }
                 .frame(maxWidth: 750, minHeight: max(0, proxy.size.height - 36), alignment: .topLeading)
                 .padding(18)
@@ -138,6 +144,11 @@ private struct EditorFrame<Item: OrganizerItem, Content: View>: View {
                 Task {
                     await editor.delete(in: box)
                     if editor.removed {
+                        #if os(iOS)
+                            if let createdAt = editor.original.createdAt {
+                                session.removeSharedFiles(kind: kind, id: editor.original.id, createdAt: createdAt)
+                            }
+                        #endif
                         browser.close(editor)
                         if nav.organizer == kind && browser.selected == nil { nav.compactColumn = .content }
                     }

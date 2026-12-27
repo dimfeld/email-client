@@ -133,8 +133,8 @@ struct OutgoingMail: Identifiable, Codable, Equatable, Sendable {
     var version: Int?
     var files: [OutgoingFile]?
 
-    init(account: String, to: String = "") {
-        id = UUID()
+    init(account: String, to: String = "", id: UUID = UUID()) {
+        self.id = id
         self.account = account
         mode = .new
         source = nil

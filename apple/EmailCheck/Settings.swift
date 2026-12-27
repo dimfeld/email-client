@@ -25,6 +25,8 @@ extension View {
 }
 
 struct ServerSettings: View {
+    @Environment(MailNavigation.self) private var nav
+    @AppStorage(SavedMailSpotlight.preference) private var indexSavedItems = true
     @Environment(Mailbox.self) private var box
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -62,6 +64,10 @@ struct ServerSettings: View {
                     #endif
                 }
                 Section("Sync") {
+                    Toggle("Show Saved Items in Spotlight", isOn: $indexSavedItems)
+                    #if os(iOS)
+                        Button("Shared Items") { nav.panel = .shared }
+                    #endif
                     Toggle(
                         "Work Offline",
                         isOn: Binding(
@@ -225,12 +231,14 @@ struct PendingChangesView: View {
 private struct PendingList: View {
     @Environment(Mailbox.self) private var box
     @State private var discard: PendingChange?
+    @State private var discardTodo: PendingNewTodo?
 
     var body: some View {
         List {
-            if box.state.pending.isEmpty {
+            if box.state.pending.isEmpty && box.state.newTodos.isEmpty {
                 ContentUnavailableView("No Pending Changes", systemImage: "checkmark.circle")
-            } else {
+            }
+            if !box.state.pending.isEmpty {
                 Section {
                     ForEach(box.state.pending) { item in
                         VStack(alignment: .leading, spacing: 6) {
@@ -258,6 +266,24 @@ private struct PendingList: View {
                     )
                 }
             }
+            if !box.state.newTodos.isEmpty {
+                Section("To-dos") {
+                    ForEach(box.state.newTodos) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(item.item.title, systemImage: "checklist")
+                            if let error = item.error { Text(error).foregroundStyle(.orange) }
+                            HStack {
+                                if item.error != nil {
+                                    Button("Retry") { Task { await box.reviewNewTodo(item, discard: false) } }
+                                }
+                                Button("Remove", role: .destructive) { discardTodo = item }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(box.busy)
+                        }
+                    }
+                }
+            }
         }
         .navigationTitle("Pending Changes")
         .toolbar {
@@ -272,6 +298,13 @@ private struct PendingList: View {
             titleVisibility: .visible, presenting: discard
         ) { item in
             Button("Remove", role: .destructive) { Task { await box.review(item, discard: true) } }
+        }
+        .confirmationDialog(
+            "Remove this pending to-do?",
+            isPresented: Binding(get: { discardTodo != nil }, set: { if !$0 { discardTodo = nil } }),
+            titleVisibility: .visible, presenting: discardTodo
+        ) { item in
+            Button("Remove", role: .destructive) { Task { await box.reviewNewTodo(item, discard: true) } }
         }
     }
 }

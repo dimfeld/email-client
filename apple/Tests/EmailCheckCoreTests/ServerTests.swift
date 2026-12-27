@@ -84,6 +84,11 @@
         try await box.configure(limit: 100, workOffline: true)
         await box.setPinned(cover.id, pinned: true)
         await box.change(.archive, thread: cover.id)
+        let reminder = PendingNewTodo(id: UUID(), item: Todo(
+            id: 0, title: "Review shared sample", source: TodoSource(
+                account: cover.id.account, key: cover.id.key, message: latest.id)))
+        try await box.cache.queueNewTodo(reminder)
+        try await box.cache.queueNewTodo(reminder)
         var reply = OutgoingMail(account: cover.id.account, message: latest, mode: .replyAll)
         reply.text = "Please use the blue cover."
         reply.files = [OutgoingFile(filename: "proof.txt", mimeType: "text/plain", data: Data("Notes".utf8))]
@@ -96,6 +101,8 @@
         let replay = try await Mailbox(cache: restored, service: api)
         await replay.refresh()
         #expect(replay.state.pending.isEmpty)
+        #expect(replay.state.newTodos.isEmpty)
+        #expect(replay.state.library?.todos.filter { $0.title == reminder.item.title }.count == 1)
         #expect(replay.state.info.pinned.contains(cover.id))
         #expect(try await api.threads([cover.id]).first?.summary?.inbox == false)
         #expect(replay.unreadUsefulCount == 3)

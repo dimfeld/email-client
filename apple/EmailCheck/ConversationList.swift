@@ -156,6 +156,9 @@ struct ConversationList: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
         .refreshable { await box.refresh() }
+        #if os(iOS)
+            .sensoryFeedback(.selection, trigger: nav.selection.ids)
+        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if nav.selection.active {
                 SelectionBar(rows: rows)
@@ -291,7 +294,8 @@ struct ConversationList: View {
             nav.selection.toggle(content.row)
             focusedPane.wrappedValue = .list
         } label: {
-            SenderAvatar(name: content.name, unread: content.row.unread)
+            SenderAvatar(name: content.name, unread: content.row.unread,
+                source: AvatarSource(account: content.row.id.account, header: content.address))
                 .padding(.top, 2)
                 .contentShape(Rectangle())
         }
@@ -476,7 +480,7 @@ private struct ConversationRow: View {
         private let previewFont = Font.subheadline
     #endif
 
-    private var address: String { showRecipient ? row.to : row.from }
+    var address: String { showRecipient ? row.to : row.from }
     var name: String { showRecipient && address.isEmpty ? "Unknown recipient" : Message.name(address) }
 
     var body: some View {

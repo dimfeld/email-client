@@ -6,6 +6,7 @@ import Observation
 final class Mailbox {
     @ObservationIgnored let service: any MailService
     @ObservationIgnored let cache: MailCache
+    @ObservationIgnored let avatars = AvatarCache()
     @ObservationIgnored private var pendingScopes = Set<String>()
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var delayedRefresh: Task<Void, Never>?
@@ -32,7 +33,7 @@ final class Mailbox {
     var busy: Bool { syncing || loadingPage || updatingLibrary }
     var offline: Bool { state.info.workOffline || connectionError != nil }
     var pendingCount: Int {
-        state.pending.count + state.drafts.filter(\.needsSubmission).count
+        state.pending.count + state.newTodos.count + state.drafts.filter(\.needsSubmission).count
     }
     var needsFrequentUpdates: Bool {
         state.drafts.contains { $0.status == .queued || $0.status == .sending }
@@ -160,6 +161,7 @@ final class Mailbox {
                     try await cache.finish(manifest, library: library, requestedExtras: extras)
                     await reload()
                 }
+                try await flushNewTodos()
                 if !changes.isDisjoint(with: ["all", "drafts"]) { draftListRevision += 1 }
                 if !changes.isDisjoint(with: ["all", "accounts"]) { importanceRevision += 1 }
             } catch is CancellationError {
@@ -212,6 +214,28 @@ final class Mailbox {
             await reload()
             return result.itemId
         }
+    }
+
+    private func flushNewTodos() async throws {
+        for item in state.newTodos where item.error == nil {
+            do {
+                try await editOrganizer(.createTodo(item.item), id: item.id)
+                try await cache.finishNewTodo(item.id)
+            } catch let error as MailError where error.needsAttention {
+                try await cache.markNewTodo(item.id, error: error.localizedDescription)
+            }
+            await reload()
+        }
+    }
+
+    func reviewNewTodo(_ item: PendingNewTodo, discard: Bool) async {
+        guard !busy else { return }
+        do {
+            if discard { try await cache.finishNewTodo(item.id) }
+            else { try await cache.markNewTodo(item.id, error: nil) }
+            await reload()
+            if !discard { scheduleRefresh() }
+        } catch { alert = error.localizedDescription }
     }
 
     func calendarEvents(start: String, end: String) async throws -> [CalendarEntry] {
@@ -447,12 +471,17 @@ final class Mailbox {
         }
     }
 
-    func change(_ action: MailAction, thread id: ThreadID, until: Date? = nil) async {
+    @discardableResult
+    func change(_ action: MailAction, thread id: ThreadID, until: Date? = nil) async -> Bool {
         do {
-            try await cache.enqueue(action, thread: id, until: until)
+            guard try await cache.enqueue(action, thread: id, until: until) != nil else { return false }
             await reload()
             scheduleRefresh()
-        } catch { alert = error.localizedDescription }
+            return true
+        } catch {
+            alert = error.localizedDescription
+            return false
+        }
     }
 
     func setPinned(_ id: ThreadID, pinned: Bool) async {

@@ -39,7 +39,11 @@ const imageTypes = [
   'image/vnd.microsoft.icon',
 ];
 
-function contactPhoto(database: DatabaseSync, account: string, address: string): string | null {
+export function contactPhoto(
+  database: DatabaseSync,
+  account: string,
+  address: string
+): string | null {
   const row = database
     .prepare(`SELECT photo_url FROM (
       SELECT photo_url, 0 AS priority FROM contacts
@@ -86,7 +90,8 @@ export function iconHosts(domain: string): string[] {
  * requested at most once in each cache period. */
 export async function cachedImage(
   database: DatabaseSync,
-  source: string
+  source: string,
+  cachedOnly = false
 ): Promise<Response | null> {
   const cached = database
     .prepare('SELECT mime_type, image, expires_at FROM avatar_images WHERE source = ?')
@@ -97,6 +102,7 @@ export async function cachedImage(
     if (!cached.mime_type || !cached.image) return null;
     return imageResponse(cached.mime_type, cached.image);
   }
+  if (cachedOnly) return null;
 
   let mimeType: string | null = null;
   let image: Uint8Array | null = null;
@@ -140,7 +146,8 @@ function imageResponse(mimeType: string, image: Uint8Array): Response {
 export async function senderAvatar(
   account: string,
   address: string,
-  database = getDatabase()
+  database = getDatabase(),
+  proxyOnly = false
 ): Promise<Response | null> {
   const photoUrl = contactPhoto(database, account, address);
   if (photoUrl) {
@@ -151,7 +158,7 @@ export async function senderAvatar(
   if (personalMailDomains.has(domain)) return null;
   for (const host of iconHosts(domain)) {
     const icon =
-      (await cachedImage(database, `https://${host}/apple-touch-icon.png`)) ??
+      (await cachedImage(database, `https://${host}/apple-touch-icon.png`, proxyOnly)) ??
       (await cachedImage(
         database,
         `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=${avatarSize}`

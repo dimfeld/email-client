@@ -47,7 +47,7 @@ private enum Credentials {
         let data = try JSONEncoder().encode(server)
         item[kSecValueData as String] = data
         #if os(iOS)
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         #endif
         var status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecDuplicateItem {
@@ -64,20 +64,38 @@ private enum Credentials {
 
 @Observable @MainActor
 final class AppSession {
+    static let shared = AppSession()
     private var server: SavedServer?
+    private var restoreTask: Task<Void, Never>?
     private(set) var mailbox: Mailbox?
     private(set) var restoring = true
     private(set) var restoreError: String?
+    var route: AppRoute?
     var address: String { server?.connection.address.url.absoluteString ?? "" }
 
     func restore() async {
+        if let restoreTask {
+            await restoreTask.value
+            return
+        }
         guard mailbox == nil else { return }
+        let task = Task { await loadSavedServer() }
+        restoreTask = task
+        await task.value
+        restoreTask = nil
+    }
+
+    private func loadSavedServer() async {
         restoring = true
         restoreError = nil
         defer { restoring = false }
         try? FileManager.default.removeItem(at: Self.previewFolder)
         do {
             guard let server = try Credentials.read() else { return }
+            #if os(iOS)
+                // Upgrade credentials saved before background refresh was available.
+                try? Credentials.save(server)
+            #endif
             self.server = server
             await ApplePush.shared.activate(server.connection)
             let cache = try MailCache(url: server.database, serverId: server.connection.serverId)
@@ -114,6 +132,7 @@ final class AppSession {
         }
         mailbox?.stop()
         mailbox = nil
+        SavedMailSpotlight.shared.update(nil)
         try? FileManager.default.removeItem(at: Self.previewFolder)
         try Credentials.remove()
         server = nil
@@ -121,6 +140,35 @@ final class AppSession {
     }
 
     static var previewFolder: URL { URL.temporaryDirectory.appending(path: "EmailCheckPreviews") }
+
+    #if os(iOS)
+        private func sharedFileURL(kind: Organizer, id: Int, createdAt: String) -> URL? {
+            let version = Data(createdAt.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
+            return server?.folder.appending(path: "Shared Files").appending(path: kind.rawValue)
+                .appending(path: "\(id)-\(version).plist")
+        }
+
+        func saveSharedFiles(_ files: [SharedDrop.File], kind: Organizer, id: Int, createdAt: String) throws {
+            guard let url = sharedFileURL(kind: kind, id: id, createdAt: createdAt)
+            else { throw IntegrationError.noConnection }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            try encoder.encode(files).write(to: url, options: [.atomic, .completeFileProtection])
+        }
+
+        func sharedFiles(kind: Organizer, id: Int, createdAt: String) -> [SharedDrop.File] {
+            guard let url = sharedFileURL(kind: kind, id: id, createdAt: createdAt), let bytes = try? Data(contentsOf: url)
+            else { return [] }
+            return (try? PropertyListDecoder().decode([SharedDrop.File].self, from: bytes)) ?? []
+        }
+
+        func removeSharedFiles(kind: Organizer, id: Int, createdAt: String) {
+            if let url = sharedFileURL(kind: kind, id: id, createdAt: createdAt) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    #endif
 
     static func preview(_ data: Data, filename: String) throws -> URL {
         let folder = previewFolder.appending(path: UUID().uuidString)
