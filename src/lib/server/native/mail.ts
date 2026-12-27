@@ -223,7 +223,11 @@ export function nativeTodos(db: DatabaseSync, todos: Todo[] = listTodos(db)) {
 }
 
 export function readEvents(db: DatabaseSync, start: string, end: string) {
-  return listCalendarEventsBetween(db, start, end).filter((event) => event.status !== 'cancelled');
+  // The original event offset can be 25 hours from the device (UTC−11 to UTC+14).
+  // Include a second boundary day. The device clips events to its local dates.
+  return listCalendarEventsBetween(db, addDays(start, -1), addDays(end, 1)).filter(
+    (event) => event.status !== 'cancelled'
+  );
 }
 
 export function readLibrary(db: DatabaseSync) {

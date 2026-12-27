@@ -8,6 +8,10 @@ struct CalendarGrid: View {
     let selectedID: String?
     let openDay: (Date) -> Void
     let openEvent: (CalendarEntry) -> Void
+    var inMail = false
+    @Environment(\.timeZone) private var timeZone
+
+    private var local: Calendar { LocalDay.calendar(in: timeZone) }
 
     var body: some View {
         GeometryReader { proxy in
@@ -150,23 +154,25 @@ struct CalendarGrid: View {
         let anchor = TimeAnchor(
             dates: days.map(\.date), firstEvent: days.compactMap { $0.timed.first?.start }.min())
         return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Color.clear.frame(width: timeWidth, height: 36)
-                ForEach(days) { day in
-                    Button {
-                        openDay(day.date)
-                    } label: {
-                        Text(day.date.formatted(.dateTime.weekday(.abbreviated).day()))
-                            .font(.callout.bold())
-                            .foregroundStyle(
-                                LocalDay.calendar.isDateInToday(day.date) ? Color.accentColor : .primary
-                            )
-                            .frame(width: dayWidth, height: 36)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+            if !inMail {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: timeWidth, height: 36)
+                    ForEach(days) { day in
+                        Button {
+                            openDay(day.date)
+                        } label: {
+                            Text(day.date.formatted(.dateTime.weekday(.abbreviated).day()))
+                                .font(.callout.bold())
+                                .foregroundStyle(
+                                    LocalDay.calendar.isDateInToday(day.date) ? Color.accentColor : .primary
+                                )
+                                .frame(width: dayWidth, height: 36)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
                 }
+                Divider()
             }
-            Divider()
             if allDayRows > 0 {
                 ScrollView {
                     HStack(alignment: .top, spacing: 0) {
@@ -199,7 +205,8 @@ struct CalendarGrid: View {
                     }
                 }
                 .task(id: anchor) {
-                    let first = anchor.firstEvent ?? CalendarSchedule.minutes(.now)
+                    let now = CalendarSchedule.minutes(.now, calendar: local)
+                    let first = inMail && local.isDateInToday(date) ? now : (anchor.firstEvent ?? now)
                     reader.scrollTo(max(0, first / 60 - 1), anchor: .top)
                 }
             }
@@ -212,7 +219,7 @@ struct CalendarGrid: View {
     }
 
     private func timeColumn(_ day: ScheduleDay, width: CGFloat) -> some View {
-        let today = LocalDay.calendar.isDateInToday(day.date)
+        let today = local.isDateInToday(day.date)
         return ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 ForEach(0..<24, id: \.self) { _ in
@@ -229,7 +236,9 @@ struct CalendarGrid: View {
                 TimelineView(.periodic(from: .now, by: 60)) { tick in
                     Rectangle().fill(.red).frame(width: width, height: 1)
                         .overlay(alignment: .leading) { Circle().fill(.red).frame(width: 6, height: 6) }
-                        .offset(y: hourHeight * CGFloat(CalendarSchedule.minutes(tick.date)) / 60)
+                        .offset(
+                            y: hourHeight * CGFloat(CalendarSchedule.minutes(tick.date, calendar: local))
+                                / 60)
                 }.allowsHitTesting(false)
             }
         }

@@ -1,22 +1,8 @@
 import SwiftUI
 
-@MainActor @Observable
-final class CalendarNavigation {
-    var span: CalendarSpan = .month
-    var date = Date()
-    var selected: CalendarEntry?
-    var showingInvitations = false
-    var revision = 0
-
+extension CalendarNavigation {
     var dateSelection: Binding<Date> {
         Binding(get: { self.date }, set: { self.go(to: $0) })
-    }
-
-    func go(to date: Date, span: CalendarSpan? = nil) {
-        selected = nil
-        showingInvitations = false
-        self.date = date
-        if let span { self.span = span }
     }
 }
 
@@ -28,18 +14,6 @@ extension MailCalendar {
         return Color(
             red: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255,
             blue: Double(value & 255) / 255)
-    }
-}
-
-extension Library {
-    func accounts(for account: String?) -> [String] {
-        Set(calendars.map(\.accountEmail)).filter { account == nil || $0 == account }.sorted()
-    }
-
-    func pending(for account: String?, at now: Date) -> [CalendarEntry] {
-        (invitations ?? []).filter {
-            (account == nil || $0.accountEmail == account) && ($0.end ?? .distantPast) > now
-        }
     }
 }
 
@@ -152,26 +126,28 @@ struct CalendarBoard: View {
     let library: Library
     let calendar: CalendarNavigation
     let compact: Bool
+    var inMail = false
     @Environment(Mailbox.self) private var box
     @Environment(MailNavigation.self) private var nav
+    @Environment(\.timeZone) private var timeZone
     @State private var loaded: CalendarRange?
     @State private var fetched: [CalendarEntry] = []
     @State private var loading = false
     @State private var issue: String?
 
-    private var range: CalendarRange { CalendarRange(calendar.span, around: calendar.date) }
+    private var local: Calendar { LocalDay.calendar(in: timeZone) }
+    private var span: CalendarSpan { inMail ? .day : calendar.span }
+    private var range: CalendarRange { CalendarRange(span, around: calendar.date, calendar: local) }
     private var page: CalendarPage {
         CalendarPage(
-            range: range, version: library.version, offline: box.state.info.workOffline,
+            range: range, version: library.version, offline: box.offline,
             revision: calendar.revision)
     }
 
     private var visible: [String: Color] {
-        var colors: [String: Color] = [:]
-        for item in library.calendars where nav.account == nil || nav.account == item.accountEmail {
-            if box.state.info.calendarVisibility?[item.id] ?? item.selected { colors[item.id] = item.color }
-        }
-        return colors
+        let calendars = library.visibleCalendars(
+            for: nav.account, overrides: box.state.info.calendarVisibility)
+        return Dictionary(uniqueKeysWithValues: calendars.map { ($0.id, $0.color) })
     }
 
     var body: some View {
@@ -179,41 +155,59 @@ struct CalendarBoard: View {
         let colors = visible
         let saved = range.saved(in: library)
         let events = !saved && loaded == range ? fetched : library.events
-        let days = CalendarSchedule.layout(
-            events: events.filter { colors[$0.calendarKey] != nil }, days: range.days)
         VStack(spacing: 0) {
-            header(range)
-            Divider()
-            if compact && calendar.showingInvitations {
+            if !inMail {
+                header(range)
+                Divider()
+            }
+            if inMail, let selected = calendar.selected,
+                nav.account == nil || selected.accountEmail == nav.account
+            {
+                CalendarEventDetail(event: selected, calendar: calendar, compact: true).id(selected.id)
+            } else if (compact || inMail) && calendar.showingInvitations {
                 invitations
             } else {
+                if inMail {
+                    dailyHeader
+                    Divider()
+                }
                 if loading { ProgressView().progressViewStyle(.linear) }
                 if let issue {
                     HStack {
                         Label(issue, systemImage: "exclamationmark.triangle")
                         if !box.state.info.workOffline {
-                            Button("Retry") { calendar.revision += 1 }
+                            Button("Retry") {
+                                if box.offline {
+                                    Task { await box.refresh() }
+                                } else {
+                                    calendar.revision += 1
+                                }
+                            }
                         }
                     }.font(.caption).padding(8)
                 }
                 if colors.isEmpty {
+                    let none = library.accounts(for: nav.account).isEmpty
                     ContentUnavailableView(
-                        library.calendars.isEmpty ? "No Calendars" : "No Visible Calendars",
+                        none ? "No Calendars" : "No Visible Calendars",
                         systemImage: "calendar",
                         description: Text(
-                            library.calendars.isEmpty
+                            none
                                 ? "Sync Google Calendar in the web app."
                                 : "Select a calendar to show its events."))
                 } else {
+                    let days = CalendarSchedule.layout(
+                        events: events.filter { colors[$0.calendarKey] != nil }, days: range.days,
+                        calendar: local)
                     CalendarGrid(
-                        days: days, span: calendar.span, date: calendar.date, colors: colors,
+                        days: days, span: span, date: calendar.date, colors: colors,
                         selectedID: calendar.selected?.id, openDay: { calendar.go(to: $0, span: .day) },
-                        openEvent: select)
+                        openEvent: select, inMail: inMail)
                 }
             }
         }
         .task(id: page) { await load(page) }
-        .onChange(of: library.version) {
+        .onChange(of: library.version, initial: inMail) {
             guard let selected = calendar.selected else { return }
             if let event = (library.events + (library.invitations ?? [])).first(where: {
                 $0.id == selected.id
@@ -223,8 +217,10 @@ struct CalendarBoard: View {
                 calendar.selected = nil
             }
         }
-        .onChange(of: colors.keys.sorted()) {
-            if let selected = calendar.selected, colors[selected.calendarKey] == nil {
+        .onChange(of: colors.keys.sorted(), initial: inMail) {
+            if !calendar.showingInvitations, let selected = calendar.selected,
+                colors[selected.calendarKey] == nil
+            {
                 calendar.selected = nil
             }
         }
@@ -237,7 +233,7 @@ struct CalendarBoard: View {
 
     private var invitations: some View {
         TimelineView(.periodic(from: .now, by: 60)) { tick in
-            let pending = library.pending(for: nav.account, at: tick.date)
+            let pending = library.pending(for: nav.account, at: tick.date, calendar: local)
             List(pending) { event in
                 Button {
                     select(event)
@@ -248,10 +244,82 @@ struct CalendarBoard: View {
             .listStyle(.plain)
             .overlay {
                 if pending.isEmpty {
-                    ContentUnavailableView("No Pending Invitations", systemImage: "calendar.badge.checkmark")
+                    ContentUnavailableView(
+                        "No Pending Invitations", systemImage: "calendar.badge.checkmark")
                 }
             }
         }
+    }
+
+    private var dailyHeader: some View {
+        VStack(spacing: 4) {
+            HStack {
+                Text(calendar.date.formatted(.dateTime.weekday(.wide)))
+                    .font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                datePicker
+                visibilityMenu
+            }
+            HStack {
+                dateControls
+                Spacer(minLength: 2)
+                Text(timeZone.abbreviation(for: calendar.date) ?? timeZone.identifier)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help(timeZone.identifier)
+            }
+            TimelineView(.periodic(from: .now, by: 60)) { tick in
+                let count = library.pending(for: nav.account, at: tick.date, calendar: local).count
+                if count > 0 {
+                    Button {
+                        calendar.showingInvitations = true
+                    } label: {
+                        Label("Invitations (\(count))", systemImage: "envelope.badge")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .mailTapTarget()
+                            .contentShape(Rectangle())
+                    }
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var dateControls: some View {
+        shiftButton(-1)
+        Button { calendar.go(to: .now) } label: {
+            if inMail { Text("Today").mailTapTarget() } else { Text("Today") }
+        }
+        shiftButton(1)
+    }
+
+    private func shiftButton(_ step: Int) -> some View {
+        let name = (step < 0 ? "Previous " : "Next ") + span.rawValue
+        let label = Label(name, systemImage: step < 0 ? "chevron.left" : "chevron.right")
+            .labelStyle(.iconOnly)
+        return Button {
+            calendar.go(to: span.shift(calendar.date, by: step, calendar: local))
+        } label: {
+            if inMail { label.mailTapTarget() } else { label }
+        }.help(name)
+    }
+
+    private var datePicker: some View {
+        DatePicker("Go to date", selection: calendar.dateSelection, displayedComponents: .date)
+            .datePickerStyle(.compact).labelsHidden()
+    }
+
+    private var visibilityMenu: some View {
+        Menu {
+            ForEach(library.accounts(for: nav.account), id: \.self) { owner in
+                CalendarVisibility(
+                    owner: owner, calendars: library.calendars.filter { $0.accountEmail == owner },
+                    menu: true)
+            }
+        } label: {
+            let label = Label("Calendars", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly)
+            if inMail { label.mailTapTarget() } else { label }
+        }.disabled(library.accounts(for: nav.account).isEmpty)
     }
 
     private func header(_ range: CalendarRange) -> some View {
@@ -269,13 +337,7 @@ struct CalendarBoard: View {
                 }
             }
             HStack(spacing: 10) {
-                Button("Previous \(calendar.span.rawValue)", systemImage: "chevron.left") {
-                    calendar.go(to: calendar.span.shift(calendar.date, by: -1))
-                }.labelStyle(.iconOnly)
-                Button("Today") { calendar.go(to: .now) }
-                Button("Next \(calendar.span.rawValue)", systemImage: "chevron.right") {
-                    calendar.go(to: calendar.span.shift(calendar.date, by: 1))
-                }.labelStyle(.iconOnly)
+                dateControls
                 Spacer(minLength: 2)
                 if compact {
                     Button(
@@ -284,19 +346,9 @@ struct CalendarBoard: View {
                     ) {
                         calendar.showingInvitations.toggle()
                     }.labelStyle(.iconOnly)
-                    Menu {
-                        ForEach(library.accounts(for: nav.account), id: \.self) { owner in
-                            CalendarVisibility(
-                                owner: owner,
-                                calendars: library.calendars.filter { $0.accountEmail == owner }, menu: true)
-                        }
-                    } label: {
-                        Label("Calendars", systemImage: "line.3.horizontal.decrease.circle").labelStyle(
-                            .iconOnly)
-                    }
+                    visibilityMenu
                 }
-                DatePicker("Go to date", selection: calendar.dateSelection, displayedComponents: .date)
-                    .datePickerStyle(.compact).labelsHidden()
+                datePicker
             }
             .buttonStyle(.borderless)
         }
@@ -340,7 +392,8 @@ struct CalendarBoard: View {
             try Task.checkCancellation()
             fetched = events
             loaded = page.range
-            if let selected = calendar.selected, let current = events.first(where: { $0.id == selected.id }) {
+            if let selected = calendar.selected, let current = events.first(where: { $0.id == selected.id })
+            {
                 calendar.selected = current
             }
         } catch {

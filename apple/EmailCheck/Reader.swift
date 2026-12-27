@@ -214,9 +214,14 @@ private struct ReaderToolbar: ToolbarContent {
                 star
                 archive
                 reply
+            #else
+                if !nav.schedulePresentation.wide { MailScheduleButton() }
             #endif
             Menu {
                 ChatButton()
+                #if os(macOS)
+                    MailScheduleButton()
+                #endif
                 ConversationActions(row: row)
             } label: {
                 Label("More Actions", systemImage: "ellipsis.circle")

@@ -895,6 +895,49 @@ it('preserves other edits, validates reminders, and links each to-do to the corr
   expect((await (await api('library')).json()).todos).toHaveLength(1);
 });
 
+it('includes both time zone boundaries for a single local calendar day', async () => {
+  const calendar = {
+    calendarId: 'primary',
+    summary: 'Home',
+    timeZone: null,
+    backgroundColor: null,
+    selected: true,
+  };
+  const fields = {
+    calendarId: 'primary',
+    summary: 'Travel',
+    description: null,
+    location: null,
+    allDay: false,
+    status: 'confirmed',
+    htmlLink: null,
+    organizer: null,
+    attendees: [],
+    responseStatus: null,
+  };
+  replaceCalendars(
+    db,
+    account,
+    [calendar],
+    [
+      {
+        ...fields,
+        eventId: 'east',
+        startAt: '2050-01-01T23:10:00-11:00',
+        endAt: '2050-01-01T23:20:00-11:00',
+      },
+      {
+        ...fields,
+        eventId: 'west',
+        startAt: '2050-01-05T00:10:00+14:00',
+        endAt: '2050-01-05T00:20:00+14:00',
+      },
+    ]
+  );
+  const range = await (await api('events', { start: '2050-01-03', end: '2050-01-04' })).json();
+  expect(range.events.map((item: { eventId: string }) => item.eventId)).toEqual(['east', 'west']);
+});
+
 it('loads distant calendar ranges and requires confirmation before sending an invitation reply', async () => {
   const key = { account, calendarId: 'primary', eventId: 'remote' };
   const event = {

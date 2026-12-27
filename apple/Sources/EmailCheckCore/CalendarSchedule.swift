@@ -5,6 +5,12 @@ import Foundation
 enum LocalDay {
     static var calendar: Calendar { Calendar(identifier: .gregorian) }
 
+    static func calendar(in zone: TimeZone) -> Calendar {
+        var result = calendar
+        result.timeZone = zone
+        return result
+    }
+
     static func key(_ date: Date, calendar: Calendar = calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
@@ -74,6 +80,14 @@ struct CalendarRange: Equatable, Sendable {
 
 extension CalendarEntry {
     var title: String { summary.isEmpty ? "(No title)" : summary }
+
+    func interval(in calendar: Calendar) -> DateInterval? {
+        guard status != "cancelled",
+            let start = allDay ? LocalDay.date(startAt, calendar: calendar) : start,
+            let end = allDay ? LocalDay.date(endAt, calendar: calendar) : end
+        else { return nil }
+        return DateInterval(start: start, end: max(start, end))
+    }
 
     var canRespond: Bool {
         let owner = accountEmail.lowercased()
@@ -149,11 +163,8 @@ enum CalendarSchedule {
     ) -> [ScheduleDay] {
         // Parse each timestamp once per range. Date-only events use local midnight.
         let intervals = events.compactMap { event -> (event: CalendarEntry, start: Date, end: Date)? in
-            guard event.status != "cancelled",
-                let start = event.allDay ? LocalDay.date(event.startAt, calendar: calendar) : event.start,
-                let end = event.allDay ? LocalDay.date(event.endAt, calendar: calendar) : event.end
-            else { return nil }
-            return (event, start, max(start, end))
+            guard let interval = event.interval(in: calendar) else { return nil }
+            return (event, interval.start, interval.end)
         }.sorted {
             if $0.start != $1.start { return $0.start < $1.start }
             if $0.end != $1.end { return $0.end > $1.end }

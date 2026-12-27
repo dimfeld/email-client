@@ -266,11 +266,11 @@ struct CalendarEntry: Codable, Identifiable, Equatable, Sendable {
     var start: Date? { allDay ? LocalDay.date(startAt) : Date.timestamp(startAt) }
     var end: Date? { allDay ? LocalDay.date(endAt) : Date.timestamp(endAt) }
 
-    func occurs(on day: Date, calendar: Calendar = .current) -> Bool {
-        guard let start, let end, let interval = calendar.dateInterval(of: .day, for: day) else {
+    func occurs(on day: Date, calendar: Calendar = LocalDay.calendar) -> Bool {
+        guard let event = interval(in: calendar), let interval = calendar.dateInterval(of: .day, for: day) else {
             return false
         }
-        return start < interval.end && (start >= interval.start || end > interval.start)
+        return event.start < interval.end && (event.start >= interval.start || event.end > interval.start)
     }
 }
 

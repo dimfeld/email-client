@@ -57,6 +57,8 @@ final class MailNavigation {
             search = ""
             contactID = nil
             calendar.selected = nil
+            schedule.selected = nil
+            schedule.showingInvitations = false
         }
     }
     var destination: Destination? = .mail(.inbox) {
@@ -64,6 +66,7 @@ final class MailNavigation {
             guard destination != oldValue else { return }
             selection.clear()
             keepReaderFocus = false
+            if folder == nil { schedulePresentation.sheet = false }
             if let folder, folder != lastFolder {
                 selected = nil
                 search = ""
@@ -84,6 +87,8 @@ final class MailNavigation {
     let notes = ItemBrowser<Note>()
     let todos = ItemBrowser<Todo>()
     let calendar = CalendarNavigation()
+    let schedule = CalendarNavigation()
+    var schedulePresentation = MailSchedulePresentation()
     let chat = EmailChat()
     var contactID: String?
     var contactSearch = ""
@@ -103,6 +108,7 @@ final class MailNavigation {
 
     func open(_ source: TodoSource) {
         selection.clear()
+        schedulePresentation.sheet = false
         if account != nil { account = source.account }
         destination = .mail(.all)
         search = ""
@@ -235,9 +241,9 @@ struct MailWindow: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @FocusState private var focusedPane: MailPane?
 
-    var body: some View {
+    private var mailColumns: some View {
         @Bindable var nav = navigation
-        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $nav.compactColumn) {
+        return NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $nav.compactColumn) {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 198, ideal: 238, max: 320)
         } content: {
@@ -313,7 +319,7 @@ struct MailWindow: View {
             // Forward Delete always has the Fn modifier.
             guard navigation.folder != nil, focusedPane != .search,
                 press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
-                navigation.panel == nil,
+                navigation.panel == nil, !navigation.schedulePresentation.sheet,
                 box.alert == nil
             else { return .ignored }
             // The Mac Delete key sends character 127, which is not KeyEquivalent.delete.
@@ -365,6 +371,30 @@ struct MailWindow: View {
             default: return .ignored
             }
             return .handled
+        }
+    }
+
+    var body: some View {
+        @Bindable var nav = navigation
+        let compact = compact
+        HStack(spacing: 0) {
+            mailColumns
+            if nav.folder != nil && nav.schedulePresentation.sidebar {
+                Divider()
+                MailScheduleView(calendar: nav.schedule)
+                    .frame(width: 288)
+                    .background(.bar)
+            }
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            MailSchedulePresentation.fits(width: proxy.size.width, compact: compact)
+        } action: { wide in
+            nav.schedulePresentation.resize(wide: wide)
+        }
+        .sheet(isPresented: $nav.schedulePresentation.sheet) {
+            MailScheduleView(calendar: nav.schedule)
+                .panelSize(width: 410, height: 570)
+                .environment(navigation)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
@@ -663,6 +693,10 @@ struct SyncBar: View {
                 .lineLimit(1)
                 .foregroundStyle(.secondary)
                 Spacer()
+                if nav.folder != nil {
+                    MailScheduleButton()
+                        .labelStyle(.iconOnly)
+                }
                 if !box.state.pending.isEmpty {
                     Button {
                         nav.panel = .changes

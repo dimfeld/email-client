@@ -63,6 +63,103 @@ private func appointment(
     #expect(result[1].timed[0].end == 120)
 }
 
+@Test func dailyScheduleUsesLocalDatesAndTheExclusiveAllDayEndAcrossTheDateLine() throws {
+    let east = LocalDay.calendar(in: try #require(TimeZone(identifier: "Pacific/Kiritimati")))
+    let west = LocalDay.calendar(in: try #require(TimeZone(identifier: "Pacific/Pago_Pago")))
+    let events = [
+        appointment("east", "2050-01-01T23:10:00-11:00", "2050-01-01T23:20:00-11:00"),
+        appointment("west", "2050-01-05T00:10:00+14:00", "2050-01-05T00:20:00+14:00"),
+        appointment("all day", "2050-01-03", "2050-01-04", allDay: true),
+    ]
+    for calendar in [east, west] {
+        let day = try #require(LocalDay.date("2050-01-03", calendar: calendar))
+        let range = CalendarRange(.day, around: day, calendar: calendar)
+        #expect(range.start == "2050-01-03" && range.end == "2050-01-04")
+        let days = CalendarSchedule.layout(events: events, days: range.days, calendar: calendar)
+        let result = try #require(days.first)
+        #expect(result.allDay.map(\.title) == ["all day"])
+        #expect(result.timed.map(\.start) == (calendar == east ? [10] : [1390]))
+        #expect(result.timed.map(\.event.title) == (calendar == east ? ["east"] : ["west"]))
+        #expect(events[2].occurs(on: day, calendar: calendar))
+        let tomorrow = CalendarSpan.day.shift(day, by: 1, calendar: calendar)
+        #expect(!events[2].occurs(on: tomorrow, calendar: calendar))
+    }
+}
+
+@Test @MainActor
+func scheduleAdaptsToTheWindowAndKeepsTheSelectedDayAndEvent() throws {
+    let zone = LocalDay.calendar(in: try #require(TimeZone(identifier: "America/Los_Angeles")))
+    let start = try #require(LocalDay.date("2026-03-08", calendar: zone))
+    let tomorrow = CalendarSpan.day.shift(start, by: 1, calendar: zone)
+    let navigation = CalendarNavigation(now: start)
+    navigation.updateToday(tomorrow, calendar: zone)
+    #expect(navigation.date == tomorrow)
+    navigation.go(to: start, span: .day)
+    navigation.selected = appointment("meeting", "2026-03-08", "2026-03-09", allDay: true)
+    navigation.updateToday(CalendarSpan.day.shift(tomorrow, by: 1, calendar: zone), calendar: zone)
+    #expect(navigation.date == start)
+    var presentation = MailSchedulePresentation()
+    #expect(!MailSchedulePresentation.fits(width: 1366, compact: true))
+    for width in [1240.0, 960, 390, 1366] {
+        presentation.resize(wide: MailSchedulePresentation.fits(width: width, compact: false))
+        if width == 1240 {
+            #expect(presentation.sidebar)
+            presentation.toggle()
+            #expect(!presentation.sidebar)
+        } else if width == 960 {
+            #expect(!presentation.sidebar && !presentation.sheet)
+            presentation.toggle()
+        } else if width == 390 {
+            #expect(presentation.sheet && !presentation.sidebar)
+        } else {
+            #expect(presentation.sidebar && !presentation.sheet)
+        }
+        #expect(navigation.selected?.title == "meeting" && navigation.date == start)
+    }
+    navigation.showingInvitations = true
+    navigation.go(to: tomorrow)
+    #expect(navigation.selected == nil && !navigation.showingInvitations)
+    #expect(navigation.span == .day)
+}
+
+@Test @MainActor
+func offlineScheduleSharesCalendarVisibilityAndScopesInvitationsToTheAccount() async throws {
+    let disk = TemporaryCache()
+    let cache = try disk.open()
+    let first = MailCalendar(accountEmail: primary, calendarId: "primary", summary: "Home", selected: true)
+    let second = MailCalendar(accountEmail: secondary, calendarId: "primary", summary: "Work", selected: false)
+    let events = [
+        appointment("review", "2026-03-08", "2026-03-09", allDay: true),
+        appointment("review", "2026-03-08", "2026-03-09", allDay: true, owner: secondary),
+    ]
+    let expired = appointment("expired", "2026-03-07", "2026-03-08", allDay: true)
+    let source = Library(version: "1", start: "2026-03-08", end: "2026-03-09", contacts: [],
+        calendars: [first, second], events: events, invitations: events + [expired], categories: [], notes: [], todos: [])
+    try await cache.saveLibrary(source)
+    try await cache.setOptions(limit: 100, workOffline: true)
+    let box = try await Mailbox(cache: cache, service: FixtureService([]))
+    #expect(source.visibleCalendars(for: nil, overrides: nil).map(\.id) == [first.id])
+    await box.setVisibility(false, calendars: [first])
+    await box.setVisibility(true, calendars: [second])
+    let saved = try await disk.open().state
+    let library = try #require(saved.library)
+    let overrides = saved.info.calendarVisibility
+    #expect(library.visibleCalendars(for: primary, overrides: overrides).isEmpty)
+    let visible = library.visibleCalendars(for: nil, overrides: overrides).map(\.id)
+    #expect(visible == [second.id])
+    let today = try #require(LocalDay.date("2026-03-08"))
+    let range = CalendarRange(.day, around: today)
+    #expect(range.saved(in: library))
+    let days = CalendarSchedule.layout(
+        events: library.events.filter { visible.contains($0.calendarKey) }, days: range.days)
+    #expect(days.first?.allDay.map(\.accountEmail) == [secondary])
+    #expect(library.pending(for: primary, at: today).map(\.id) == [events[0].id])
+    #expect(library.pending(for: nil, at: today).count == 2)
+    let next = CalendarRange(.day, around: CalendarSpan.day.shift(today, by: 1))
+    #expect(!next.saved(in: library))
+    await #expect(throws: MailError.offline) { try await box.calendarEvents(start: next.start, end: next.end) }
+}
+
 @Test func invitationEligibilityMatchesTheAccountAndCalendar() {
     let start = "2026-09-01"
     let end = "2026-09-02"

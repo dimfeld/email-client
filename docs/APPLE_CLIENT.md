@@ -77,6 +77,14 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 
 Command-N also opens the composer. On iPhone and iPad, swipe a row for common actions. The conversation menu includes pinning and snooze controls.
 
+## View the daily schedule in Mail
+
+Wide Mac and iPad windows show the schedule beside the reader. Use **Hide Schedule** or **Show Schedule** in the status bar. On iPhone and in narrow windows, **Show Schedule** opens a sheet. You can also open the schedule from the reader. The app keeps the day and event when you resize the window.
+
+Use the arrows, **Today** or the date picker to change days. The schedule uses the device time zone. All-day events appear above the hours. Select a time block or **Invitations** to open event details. Check the account before you confirm a response.
+
+The schedule follows the mail account filter. Use **Calendars** to show or hide calendars. The full calendar uses the same choices and saved events. Select **Calendar** to open the full view on the selected day, or **Contacts** to open the address book.
+
 ## Chat with email
 
 Select **Chat with Email** in the mail, notes or to-do list. Use **Ask About This Message** in a message menu to select an earlier message. Check the account and the item above the conversation. You can remove the item before your first question. Changing the account starts a new chat.
