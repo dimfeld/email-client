@@ -216,9 +216,10 @@ private struct ReaderToolbar: ToolbarContent {
             neighbor(1)
                 .keyboardShortcut(.downArrow, modifiers: .command)
             #if os(macOS)
-                star
-                archive
-                ChangeButton(action: .delete, row: row)
+                let pending = nav.visibleSelection != row.id
+                star.disabled(pending)
+                archive.disabled(pending)
+                ChangeButton(action: .delete, row: row).disabled(pending)
                 reply
             #else
                 if !nav.schedulePresentation.wide { MailScheduleButton() }
@@ -229,9 +230,13 @@ private struct ReaderToolbar: ToolbarContent {
                     MailScheduleButton()
                 #endif
                 ConversationActions(row: row)
+                    #if os(macOS)
+                        .disabled(pending)
+                    #endif
             } label: {
                 Label("More Actions", systemImage: "ellipsis.circle")
             }
+            .menuIndicator(.hidden)
             .help("More Actions")
         }
         #if os(iOS)
@@ -256,7 +261,7 @@ private struct ReaderToolbar: ToolbarContent {
             if let destination { nav.selected = destination }
         }
         .disabled(destination == nil)
-        .help(title)
+        .help(step < 0 ? "Previous Conversation (⌘↑)" : "Next Conversation (⌘↓)")
     }
 
     private var star: some View {
@@ -266,7 +271,7 @@ private struct ReaderToolbar: ToolbarContent {
             Label(row.starred ? "Remove Star" : "Star", systemImage: row.starred ? "star.fill" : "star")
                 .foregroundStyle(row.starred ? Color.orange : Color.accentColor)
         }
-        .help(row.starred ? "Remove Star" : "Star")
+        .help(row.starred ? "Remove Star (⇧⌘S)" : "Star (⇧⌘S)")
         .keyboardShortcut("s", modifiers: [.command, .shift])
     }
 
@@ -360,10 +365,11 @@ private struct MessageView: View {
                 #endif
                 Menu {
                     Button(
-                        showAddresses ? "Hide Addresses" : "Show Addresses", systemImage: "person.crop.circle"
+                        expanded && showAddresses ? "Hide Addresses" : "Show Addresses",
+                        systemImage: "person.crop.circle"
                     ) {
+                        showAddresses = !expanded || !showAddresses
                         expanded = true
-                        showAddresses.toggle()
                     }
                     ReplyButton(id: id, message: message, mode: .reply)
                     ReplyButton(id: id, message: message, mode: .replyAll)
@@ -512,6 +518,7 @@ private struct AttachmentView: View {
     @State private var issue: String?
 
     var body: some View {
+        let name = file.filename.isEmpty ? "Attachment" : file.filename
         let saved = box.state.files.contains(
             FileRequest(account: thread.account, message: message, id: file.id))
         Button {
@@ -527,8 +534,8 @@ private struct AttachmentView: View {
             HStack(spacing: 12) {
                 Image(systemName: "doc").font(.title2)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(file.filename.isEmpty ? "Attachment" : file.filename).fontWeight(.medium).lineLimit(
-                        2)
+                    Text(name)
+                        .fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                     Text(
                         ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file)
                             + (saved ? " · Saved offline" : " · Download")
@@ -546,6 +553,7 @@ private struct AttachmentView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .help(saved ? "Preview \(name)" : "Download and Preview \(name)")
         .disabled(loading)
         .quickLookPreview($preview)
         .onChange(of: preview) { old, value in

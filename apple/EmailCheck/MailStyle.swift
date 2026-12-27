@@ -90,6 +90,7 @@ struct AccountMenu: View {
         }
         .accessibilityLabel("Account")
         .accessibilityValue(account?.email ?? "All Accounts")
+        .help(account?.email ?? "All Accounts")
         .menuStyle(.borderlessButton)
     }
 
@@ -191,5 +192,6 @@ struct FilterBar: View {
             }
         }
         .accessibilityLabel("Filter saved mail")
+        .help("Filter mail saved on this device")
     }
 }
