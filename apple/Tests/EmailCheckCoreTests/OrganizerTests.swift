@@ -172,6 +172,13 @@ func offlineScheduleSharesCalendarVisibilityAndScopesInvitationsToTheAccount() a
     #expect(!cancelled.canRespond)
 }
 
+@Test func todoPreviewUsesTheDescriptionWithoutMarkdownFormatting() {
+    let todo = Todo(
+        id: 1, title: "Proofs", description: "- **Check** the [cover](https://example.org)\n- Call Maya")
+    #expect(todo.preview == "Check the cover Call Maya")
+    #expect(Todo(id: 2, title: "Print").preview.isEmpty)
+}
+
 @Test func organizerFiltersCountsAndReminderDates() throws {
     let now = try #require(LocalDay.date("2027-01-12", time: "12:00"))
     let items = [

@@ -24,48 +24,8 @@ struct MarkdownEditor: View {
             if preview || !editable {
                 MarkdownPreview(text: text)
             } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 5) {
-                        Menu {
-                            Button("Paragraph") { controls.apply(.heading(0)) }
-                            ForEach(1...3, id: \.self) { level in
-                                Button("Heading \(level)") { controls.apply(.heading(level)) }
-                            }
-                        } label: {
-                            Label("Paragraph style", systemImage: "textformat.size")
-                        }
-                        .menuStyle(.borderlessButton).fixedSize()
-                        tool("Bold", "bold") { controls.apply(.bold) }
-                            .keyboardShortcut("b", modifiers: .command)
-                        tool("Italic", "italic") { controls.apply(.italic) }
-                            .keyboardShortcut("i", modifiers: .command)
-                        tool("Underline", "underline") { controls.apply(.underline) }
-                            .keyboardShortcut("u", modifiers: .command)
-                        Divider()
-                        tool("Bullet List", "list.bullet") { controls.apply(.bullet) }
-                        tool("Numbered List", "list.number") { controls.apply(.ordered) }
-                        tool("Quote", "text.quote") { controls.apply(.quote) }
-                        tool("Code", "chevron.left.forwardslash.chevron.right") { controls.apply(.code) }
-                        tool("Insert Link", "link") {
-                            address = ""
-                            addingLink.toggle()
-                            linkFocused = addingLink
-                        }
-                        Divider()
-                        tool("Undo", "arrow.uturn.backward") { controls.undoManager?.undo() }
-                        tool("Redo", "arrow.uturn.forward") { controls.undoManager?.redo() }
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .padding(.horizontal, 6)
-                }
-                .scrollIndicators(.hidden)
-                #if os(iOS)
-                    .frame(height: 44)
-                #else
-                    .frame(height: 34)
-                #endif
-                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                formattingBar
+                    .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
                 if addingLink {
                     HStack {
                         TextField("https://example.com", text: $address)
@@ -79,7 +39,7 @@ struct MarkdownEditor: View {
                             .onSubmit(insertLink)
                         Button("Apply", action: insertLink)
                             .disabled(!validAddress)
-                        Button("Cancel") { addingLink = false }
+                        Button("Cancel") { addingLink = false }.keyboardShortcut(.cancelAction)
                     }
                 }
                 MarkdownInput(text: $text, label: label, controls: controls)
@@ -89,6 +49,53 @@ struct MarkdownEditor: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var formattingBar: some View {
+        #if os(iOS)
+            ScrollView(.horizontal) { tools }
+                .scrollIndicators(.hidden)
+                .frame(height: 44)
+        #else
+            tools.frame(maxWidth: .infinity, alignment: .leading).frame(height: 34)
+        #endif
+    }
+
+    private var tools: some View {
+        HStack(spacing: 0) {
+            Menu {
+                Button("Paragraph") { controls.apply(.heading(0)) }
+                ForEach(1...3, id: \.self) { level in
+                    Button("Heading \(level)") { controls.apply(.heading(level)) }
+                }
+            } label: {
+                Label("Paragraph style", systemImage: "textformat.size")
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            .help("Paragraph Style")
+            tool("Bold", "bold") { controls.apply(.bold) }
+                .keyboardShortcut("b", modifiers: .command)
+            tool("Italic", "italic") { controls.apply(.italic) }
+                .keyboardShortcut("i", modifiers: .command)
+            tool("Underline", "underline") { controls.apply(.underline) }
+                .keyboardShortcut("u", modifiers: .command)
+            Divider()
+            tool("Bullet List", "list.bullet") { controls.apply(.bullet) }
+            tool("Numbered List", "list.number") { controls.apply(.ordered) }
+            tool("Quote", "text.quote") { controls.apply(.quote) }
+            tool("Code", "chevron.left.forwardslash.chevron.right") { controls.apply(.code) }
+            tool("Insert Link", "link") {
+                address = ""
+                addingLink.toggle()
+                linkFocused = addingLink
+            }
+            Divider()
+            tool("Undo", "arrow.uturn.backward") { controls.undoManager?.undo() }
+            tool("Redo", "arrow.uturn.forward") { controls.undoManager?.redo() }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 6)
     }
 
     private var validAddress: Bool {
@@ -103,7 +110,7 @@ struct MarkdownEditor: View {
 
     private func tool(_ name: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(name, systemImage: symbol).frame(minWidth: 25, minHeight: 32).mailTapTarget()
+            Label(name, systemImage: symbol).editorToolTarget()
         }
         .help(name)
     }

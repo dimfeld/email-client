@@ -91,13 +91,21 @@ struct ItemListHeader<Item: OrganizerItem>: View {
                 }
                 .menuStyle(.borderlessButton)
                 .accessibilityLabel("Filter \(kind.rawValue)")
+                .help("Filter \(kind.rawValue)")
                 .accessibilityValue(browser.filter.name(library.categories))
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Text("\(counts[browser.filter, default: 0])")
-                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                    .accessibilityLabel(kind == .notes ? "Notes" : "Open to-dos")
-                    .accessibilityValue("\(counts[browser.filter, default: 0])")
+                let count = counts[browser.filter, default: 0]
+                let label =
+                    kind == .notes
+                    ? (count == 1 ? "1 note" : "\(count) notes")
+                    : (count == 1 ? "1 open to-do" : "\(count) open to-dos")
+                ViewThatFits(in: .horizontal) {
+                    Text(label).fixedSize()
+                    Text("\(count)")
+                }
+                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .accessibilityLabel(label)
                 Menu {
                     Button("New Category", systemImage: "folder.badge.plus") {
                         edit = .new
@@ -118,6 +126,8 @@ struct ItemListHeader<Item: OrganizerItem>: View {
                     Label("Manage Categories", systemImage: "ellipsis.circle").mailTapTarget()
                 }
                 .menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
+                .menuIndicator(.hidden)
+                .help("Manage Categories")
                 .disabled(saving || box.state.info.workOffline)
             }
             if edit != nil {
@@ -128,7 +138,7 @@ struct ItemListHeader<Item: OrganizerItem>: View {
                         .onSubmit { save() }
                     Button("Save", action: save)
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Cancel") { edit = nil }
+                    Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
                 }
                 .disabled(saving)
             }

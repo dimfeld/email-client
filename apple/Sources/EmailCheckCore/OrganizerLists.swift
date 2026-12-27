@@ -64,6 +64,8 @@ struct TodoListData {
 }
 
 extension Todo {
+    var preview: String { description.markdownPreview }
+
     static func extracted(_ item: ExtractedItem, source: TodoSource) -> Todo {
         var todo = Todo(id: 0, title: item.title, description: item.details ?? "", source: source)
         if let raw = item.dueAt ?? item.remindAt {
@@ -103,15 +105,19 @@ extension Todo {
     }
 }
 
-extension Note {
-    var preview: String {
-        String(body.prefix(1000))
+extension String {
+    fileprivate var markdownPreview: String {
+        String(prefix(1000))
             .replacing(/!\[[^\]]*\]\([^)]*\)/, with: " ")
             .replacing(/\[([^\]]*)\]\([^)]*\)/, with: { String($0.1) })
             .replacing(/(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, with: "")
             .replacing(/[*_~\x60]+/, with: "")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
+}
+
+extension Note {
+    var preview: String { body.markdownPreview }
 
     var label: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)

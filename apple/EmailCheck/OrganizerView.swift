@@ -46,6 +46,7 @@ struct OrganizerList: View {
                     Task { await box.refresh() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
+                .help("Refresh (⌘R)")
                 .disabled(box.busy || box.state.info.workOffline)
             }
         }
@@ -145,15 +146,27 @@ struct OrganizerSearch: View {
     }
 }
 
-struct OrganizerEmpty: View {
+struct OrganizerEmpty<Item: OrganizerItem>: View {
     let kind: Organizer
-    let search: String
+    let browser: ItemBrowser<Item>
 
     var body: some View {
-        if search.isEmpty {
-            ContentUnavailableView("No \(kind.rawValue)", systemImage: kind.symbol)
+        if browser.filter != .all {
+            ContentUnavailableView {
+                Label("No Matching \(kind.rawValue)", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                if browser.filter == .scheduled {
+                    Text("Set a due date to see a to-do here.")
+                } else {
+                    Text("No matches in this category.")
+                }
+            } actions: {
+                Button("Clear Filter") { browser.selectFilter(.all) }
+            }
+        } else if !browser.search.isEmpty {
+            ContentUnavailableView.search(text: browser.search)
         } else {
-            ContentUnavailableView.search(text: search)
+            ContentUnavailableView("No \(kind.rawValue)", systemImage: kind.symbol)
         }
     }
 }

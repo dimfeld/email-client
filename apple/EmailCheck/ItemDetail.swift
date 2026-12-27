@@ -14,6 +14,7 @@ struct NoteDetail: View {
                 if let date = Date.timestamp(editor.original.updatedAt) {
                     Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption)
                         .foregroundStyle(.secondary).lineLimit(1)
+                        .help("Last edited \(date.formatted(date: .complete, time: .shortened))")
                 }
             }
             TextField("Title", text: note.title, axis: .vertical)
@@ -49,6 +50,7 @@ struct TodoDetail: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(editor.item.completed ? "Reopen To-do" : "Complete To-do")
+                .help(editor.item.completed ? "Reopen To-do" : "Complete To-do")
                 TextField("Title", text: todo.title, axis: .vertical)
                     .font(.title2.bold()).textFieldStyle(.plain)
                     .accessibilityLabel("To-do title")

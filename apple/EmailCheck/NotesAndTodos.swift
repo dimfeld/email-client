@@ -28,7 +28,7 @@ struct NotesList: View {
                 .listStyle(.plain)
                 .refreshable { await box.refresh() }
                 .overlay {
-                    if visible.isEmpty { OrganizerEmpty(kind: .notes, search: browser.search) }
+                    if visible.isEmpty { OrganizerEmpty(kind: .notes, browser: browser) }
                 }
             }
         }
@@ -36,7 +36,7 @@ struct NotesList: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("New Note", systemImage: "square.and.pencil", action: add)
                     .keyboardShortcut("n", modifiers: .command)
-                    .help("New Note")
+                    .help("New Note (⌘N)")
                     .accessibilityIdentifier("newNote")
                     .disabled(creating || box.state.info.workOffline)
             }
@@ -67,7 +67,7 @@ struct NoteRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(note.label).font(.headline).lineLimit(1)
+                Text(note.label).font(.headline).lineLimit(1).help(note.label)
                 if pending { UnsavedIndicator() }
             }
             if !note.title.isEmpty && !note.body.isEmpty {
@@ -138,7 +138,7 @@ struct TodoList: View {
                     .refreshable { await box.refresh() }
                     .overlay {
                         if data.sections.isEmpty && data.completed.isEmpty {
-                            OrganizerEmpty(kind: .todos, search: browser.search)
+                            OrganizerEmpty(kind: .todos, browser: browser)
                         }
                     }
                 }
@@ -148,7 +148,7 @@ struct TodoList: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("New To-do", systemImage: "plus") { focused = true }
                     .keyboardShortcut("n", modifiers: .command)
-                    .help("New To-do")
+                    .help("New To-do (⌘N)")
                     .disabled(box.state.info.workOffline)
             }
             #if os(iOS)
@@ -231,6 +231,7 @@ struct TodoList: View {
 
     private func row(_ todo: Todo, at now: Date) -> some View {
         let editor = browser.editor(for: todo)
+        let completed = editor.dirty ? editor.item.completed : todo.completed
         return NavigationLink(value: todo.id) {
             HStack(alignment: .top, spacing: 8) {
                 Button {
@@ -239,15 +240,13 @@ struct TodoList: View {
                     changed.completed.toggle()
                     editor.edit(changed, in: box)
                 } label: {
-                    Image(
-                        systemName: (editor.dirty ? editor.item.completed : todo.completed)
-                            ? "checkmark.circle.fill" : "circle"
-                    )
-                    .font(.title3).foregroundStyle(.tint)
-                    .frame(minWidth: 24, minHeight: 24).contentShape(Rectangle())
+                    Image(systemName: completed ? "checkmark.circle.fill" : "circle")
+                        .font(.title3).foregroundStyle(.tint)
+                        .frame(minWidth: 24, minHeight: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(todo.completed ? "Reopen \(todo.title)" : "Complete \(todo.title)")
+                .accessibilityLabel(completed ? "Reopen \(todo.title)" : "Complete \(todo.title)")
+                .help(completed ? "Reopen To-do" : "Complete To-do")
                 .disabled(
                     box.state.info.workOffline || todo.createdAt == nil || editor.saving
                         || editor.conflict || editor.item.validation != nil)
@@ -276,6 +275,13 @@ struct TodoRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(todo.title).font(.headline).strikethrough(todo.completed).lineLimit(3)
+                .help(todo.title)
+            #if os(macOS)
+                let preview = todo.preview
+                if !preview.isEmpty {
+                    Text(preview).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+            #endif
             if let label = todo.dueLabel(at: at) {
                 Label(label, systemImage: "clock").font(.callout)
                     .foregroundStyle(todo.isOverdue(at: at) ? Color.red : Color.secondary)
@@ -284,9 +290,11 @@ struct TodoRow: View {
                 if showCategory {
                     Text(OrganizerFilter.category(todo.categoryId).name(categories)).lineLimit(1)
                 }
-                if !todo.description.isEmpty {
-                    Image(systemName: "note.text").accessibilityLabel("Description")
-                }
+                #if os(iOS)
+                    if !todo.description.isEmpty {
+                        Image(systemName: "note.text").accessibilityLabel("Description")
+                    }
+                #endif
                 if todo.source != nil { Label("From email", systemImage: "envelope") }
             }
             .font(.caption).foregroundStyle(.secondary)

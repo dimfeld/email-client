@@ -126,7 +126,7 @@ enum QuickFilter: String, CaseIterable {
 extension View {
     func editorToolTarget() -> some View {
         #if os(macOS)
-            frame(minWidth: 25, minHeight: 28).contentShape(Rectangle())
+            frame(minWidth: 24, maxWidth: 32, minHeight: 28).contentShape(Rectangle())
         #else
             mailTapTarget()
         #endif
