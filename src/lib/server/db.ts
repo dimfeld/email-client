@@ -39,6 +39,9 @@ import {
 const defaultPath = resolve(process.env.DATABASE_PATH ?? 'data/email-check.sqlite');
 let sharedDatabase: DatabaseSync | undefined;
 
+const unreadUsefulInbox = `deleted_at IS NULL AND in_inbox = 1 AND is_sent = 0
+   AND importance IN ('important', 'useful') AND instr(labels_json, '"UNREAD"') > 0`;
+
 const schema = `
 PRAGMA foreign_keys = ON;
 
@@ -492,6 +495,8 @@ export function createDatabase(path = defaultPath): DatabaseSync {
       }
     }
     installEmailSearch(database);
+    database.exec(`CREATE INDEX IF NOT EXISTS emails_unread_useful_inbox
+      ON emails(id) WHERE ${unreadUsefulInbox}`);
   });
   database.exec('PRAGMA optimize');
   return database;
@@ -500,6 +505,13 @@ export function createDatabase(path = defaultPath): DatabaseSync {
 export function getDatabase(): DatabaseSync {
   sharedDatabase ??= createDatabase();
   return sharedDatabase;
+}
+
+export function countUnreadUsefulInbox(database: DatabaseSync): number {
+  const row = database
+    .prepare(`SELECT count(*) AS count FROM emails WHERE ${unreadUsefulInbox}`)
+    .get() as { count: number };
+  return row.count;
 }
 
 export function closeSharedDatabase(): void {

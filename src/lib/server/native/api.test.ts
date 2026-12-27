@@ -153,6 +153,17 @@ it('wakes a native client on a second client write and on every reconnect', asyn
   }
 });
 
+it('reports the unread badge count separately from the saved mail window', async () => {
+  upsertEmails(db, account, [
+    { ...original, id: 'second-message', date: '2026-12-01T05:00:00Z' },
+    { ...original, id: 'outside-window', threadId: 'older', date: '2026-12-01T03:00:00Z' },
+  ]);
+  db.exec("UPDATE emails SET importance = 'important'");
+  const manifest = await (await api('manifest', { limit: 1 })).json();
+  expect(manifest.threads).toHaveLength(2);
+  expect(manifest.unreadUsefulCount).toBe(4);
+});
+
 it('returns frequent mail domains for the selected account without deleted addresses', async () => {
   upsertEmails(db, account, [
     { ...original, id: 'outside', from: 'Alex <alex@work.org>', to: 'editor@work.org' },

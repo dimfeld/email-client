@@ -5,6 +5,8 @@ import { connect } from 'node:http2';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { senderName } from '$lib/mail-list';
+import { countUnreadUsefulInbox, getDatabase } from './db';
+import { subscribeStateChanges } from './state-events';
 import type { IncomingEmail } from './types';
 
 export const applePushInput = z.object({
@@ -86,7 +88,72 @@ export function sendAppleTest(db: DatabaseSync) {
   );
 }
 
-async function sendApplePush(db: DatabaseSync, makePayload: () => string) {
+const badgeWorkerKey = Symbol.for('email-check.apple-badge');
+const shared = globalThis as typeof globalThis & { [badgeWorkerKey]?: true };
+
+export function appleBadgeWorker() {
+  if (shared[badgeWorkerKey] || !settings()) return;
+  startAppleBadgeUpdates(getDatabase());
+  shared[badgeWorkerKey] = true;
+}
+
+async function sendAppleBadge(db: DatabaseSync, count: number): Promise<boolean> {
+  const result = await sendApplePush(
+    db,
+    () => JSON.stringify({ aps: { badge: count } }),
+    'unread-useful-inbox'
+  );
+  return result.configured && result.statuses.every((status) => status === 200 || status === 410);
+}
+
+export function startAppleBadgeUpdates(db: DatabaseSync, send = sendAppleBadge, delay = 1000) {
+  let lastCount: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let sending = false;
+  let changed = false;
+  let closed = false;
+
+  function schedule() {
+    changed = true;
+    if (timer || sending || closed) return;
+    timer = setTimeout(() => void update(), delay);
+    timer.unref();
+  }
+
+  async function update() {
+    timer = undefined;
+    changed = false;
+    sending = true;
+    try {
+      const count = countUnreadUsefulInbox(db);
+      if (count === lastCount) return;
+      lastCount = undefined;
+      if (await send(db, count)) lastCount = count;
+    } catch (error) {
+      console.error('Apple badge update failed.', error);
+    } finally {
+      sending = false;
+      if (changed) schedule();
+    }
+  }
+
+  const unsubscribe = subscribeStateChanges((scopes) => {
+    for (const scope of scopes) {
+      if (scope === 'all' || scope === 'mail' || scope === 'accounts' || scope === 'categories') {
+        schedule();
+        return;
+      }
+    }
+  });
+  schedule();
+  return () => {
+    closed = true;
+    unsubscribe();
+    clearTimeout(timer);
+  };
+}
+
+async function sendApplePush(db: DatabaseSync, makePayload: () => string, collapseId?: string) {
   const config = settings();
   if (!config) return { configured: false } as const;
   install(db);
@@ -131,6 +198,7 @@ async function sendApplePush(db: DatabaseSync, makePayload: () => string) {
               'apns-topic': config.APNS_TOPIC,
               'apns-push-type': 'alert',
               'apns-expiration': String(now + 3600),
+              ...(collapseId ? { 'apns-collapse-id': collapseId } : {}),
             });
             request.on('error', reject);
             request.setTimeout(10_000, () => request.destroy(new Error('APNs request timed out')));

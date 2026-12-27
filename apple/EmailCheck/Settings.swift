@@ -57,6 +57,9 @@ struct ServerSettings: View {
                     }
                 } footer: {
                     Text("Shows the sender, subject and preview of important or useful mail. Apple’s push service receives these details.")
+                    #if os(iOS)
+                        Text("The Home Screen badge counts unread Important and Useful messages in the inbox.")
+                    #endif
                 }
                 Section("Sync") {
                     Toggle(

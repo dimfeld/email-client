@@ -23,6 +23,7 @@ final class Mailbox {
     private(set) var progress: String?
     private(set) var connectionError: String?
     private(set) var syncWarning: String?
+    private(set) var unreadUsefulCount: Int?
     // These two lists load on demand. The manifest does not contain their versions.
     private(set) var draftListRevision = 0
     private(set) var importanceRevision = 0
@@ -145,6 +146,7 @@ final class Mailbox {
                 let manifest = try await service.manifest(limit: info.limit, extra: extras)
                 try checkActive()
                 try await cache.begin(manifest)
+                unreadUsefulCount = manifest.unreadUsefulCount
                 connectionError = nil
                 await reload()
                 try await download(manifest.threads)

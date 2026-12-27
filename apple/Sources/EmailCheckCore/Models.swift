@@ -38,6 +38,7 @@ struct Manifest: Codable, Sendable {
     let accounts: [Account]
     let categories: [MailCategory]
     let threads: [ThreadVersion]
+    var unreadUsefulCount: Int? = nil
 }
 
 struct MailPage: Codable, Sendable {

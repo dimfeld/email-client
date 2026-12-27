@@ -179,3 +179,5 @@ Save and queue requests use separate persistent request IDs. The device records 
 4. Switch to another app. In the web app, open **Settings → Notifications** and select **Send Test Notification**. For a test that opens a conversation when you select the alert, send a new unread message that Jev will mark Important or Useful.
 
 The server groups incoming messages after 15 seconds without a new message. The alert shows the latest sender, subject, and preview. It also shows how many other messages arrived in that group. Apple receives these details in the push payload. Use your system notification settings to control when previews appear on screen.
+
+On iPhone and iPad, the Home Screen badge counts unread Important and Useful messages in the inbox across all connected accounts. It counts each message in a conversation and clears when the count reaches zero. Turn on **New Mail Notifications** in the app and allow **Badges** in the system notification settings.

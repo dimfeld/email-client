@@ -5,6 +5,7 @@ import { addDays } from '$lib/calendar';
 import type { Todo } from '$lib/pim';
 import { splitQuotedReply } from '$lib/quoted-reply';
 import {
+  countUnreadUsefulInbox,
   getThreadEmails,
   listAccounts,
   listCalendarEventsBetween,
@@ -108,7 +109,14 @@ export function mailManifest(db: DatabaseSync, limit: number, extra: ThreadID[])
   }
   for (const id of extra) add(id);
   const { serverId, libraryVersion } = nativeState(db);
-  return { serverId, libraryVersion, accounts, categories: listCategories(db), threads };
+  return {
+    serverId,
+    libraryVersion,
+    accounts,
+    categories: listCategories(db),
+    threads,
+    unreadUsefulCount: countUnreadUsefulInbox(db),
+  };
 }
 
 export function mailPage(db: DatabaseSync, input: MailListQuery) {

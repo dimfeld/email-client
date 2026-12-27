@@ -94,6 +94,14 @@ struct RootView: View {
     @State private var sceneID = UUID()
     @State private var networkAvailable = false
 
+    #if os(iOS)
+        private var badgeCount: Int? {
+            guard !session.restoring else { return nil }
+            guard ApplePush.shared.enabled, let box = session.mailbox else { return 0 }
+            return box.unreadUsefulCount
+        }
+    #endif
+
     var body: some View {
         Group {
             if let box = session.mailbox {
@@ -162,6 +170,11 @@ struct RootView: View {
             }
         }
         .task { await session.restore() }
+        #if os(iOS)
+            .onChange(of: badgeCount, initial: true) { _, count in
+                if let count { ApplePush.shared.setBadgeCount(count) }
+            }
+        #endif
     }
 }
 

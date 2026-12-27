@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { appleMailPayload } from './apple-push';
+import { appleMailPayload, startAppleBadgeUpdates } from './apple-push';
+import { createDatabase, markRead, upsertAccount, upsertEmails } from './db';
 
 test('a burst shows the latest preview and opens the latest message', () => {
   const accountEmail = 'Mail@Example.com';
@@ -32,4 +33,56 @@ test('a burst shows the latest preview and opens the latest message', () => {
     message: 'latest',
     serverId: 'server',
   });
+});
+
+test('badge updates count unread inbox messages across accounts and clear at zero', async () => {
+  const db = createDatabase(':memory:');
+  const account = 'one@example.com';
+  const otherAccount = 'two@example.com';
+  for (const email of [account, otherAccount]) {
+    upsertAccount(db, { email, refreshToken: 'token', subscription: 'subscription' });
+  }
+  const inbox = ['INBOX', 'UNREAD'];
+  upsertEmails(db, account, [
+    { id: 'important', threadId: 'same', labels: inbox },
+    { id: 'useful', threadId: 'same', labels: inbox },
+    { id: 'read', labels: ['INBOX'] },
+    { id: 'archived', labels: ['UNREAD'] },
+    { id: 'trashed', labels: [...inbox, 'TRASH'] },
+    { id: 'other', labels: inbox },
+    { id: 'unclassified', labels: inbox },
+  ]);
+  upsertEmails(db, otherAccount, [{ id: 'useful', labels: inbox }]);
+  db.exec(`UPDATE emails SET importance = CASE gmail_id
+    WHEN 'important' THEN 'important'
+    WHEN 'other' THEN 'other'
+    WHEN 'unclassified' THEN NULL
+    ELSE 'useful' END`);
+
+  let received: (count: number) => void;
+  const nextCount = () =>
+    new Promise<number>((resolve) => {
+      received = resolve;
+    });
+  const initial = nextCount();
+  const close = startAppleBadgeUpdates(
+    db,
+    async (_db, count) => {
+      received(count);
+      return true;
+    },
+    0
+  );
+  try {
+    expect(await initial).toBe(3);
+    const reduced = nextCount();
+    markRead(db, account, ['important', 'useful']);
+    expect(await reduced).toBe(1);
+    const cleared = nextCount();
+    markRead(db, otherAccount, ['useful']);
+    expect(await cleared).toBe(0);
+  } finally {
+    close();
+    db.close();
+  }
 });

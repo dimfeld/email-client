@@ -26,12 +26,30 @@ final class ApplePush {
     var destination: Destination?
     private var awaitingToken = false
 
-    func activate(_ connection: Connection?) {
-        self.connection = connection
-        if enabled && connection != nil {
-            PushApplication.shared.registerForRemoteNotifications()
-        }
+    private var notificationOptions: UNAuthorizationOptions {
+        #if os(iOS)
+            [.alert, .sound, .badge]
+        #else
+            [.alert, .sound]
+        #endif
     }
+
+    func activate(_ connection: Connection?) async {
+        self.connection = connection
+        guard enabled, connection != nil else { return }
+        #if os(iOS)
+            // Existing installations previously asked for alerts and sounds only.
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: notificationOptions)
+        #endif
+        guard enabled, self.connection != nil else { return }
+        PushApplication.shared.registerForRemoteNotifications()
+    }
+
+    #if os(iOS)
+        func setBadgeCount(_ count: Int) {
+            UNUserNotificationCenter.current().setBadgeCount(count, withCompletionHandler: nil)
+        }
+    #endif
 
     func setEnabled(_ value: Bool) async {
         guard !busy else { return }
@@ -41,7 +59,7 @@ final class ApplePush {
         do {
             if value {
                 guard try await UNUserNotificationCenter.current()
-                    .requestAuthorization(options: [.alert, .sound])
+                    .requestAuthorization(options: notificationOptions)
                 else {
                     issue = "Allow notifications for Email Check in the system notification settings."
                     return

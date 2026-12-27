@@ -79,7 +79,7 @@ final class AppSession {
         do {
             guard let server = try Credentials.read() else { return }
             self.server = server
-            ApplePush.shared.activate(server.connection)
+            await ApplePush.shared.activate(server.connection)
             let cache = try MailCache(url: server.database, serverId: server.connection.serverId)
             mailbox = try await Mailbox(cache: cache, service: ServerAPI(connection: server.connection))
         } catch {
@@ -101,14 +101,14 @@ final class AppSession {
         mailbox?.stop()
         server = saved
         mailbox = box
-        ApplePush.shared.activate(saved.connection)
+        await ApplePush.shared.activate(saved.connection)
     }
 
     func disconnect() async throws {
         guard mailbox?.busy != true else { throw MailError.busy }
         if ApplePush.shared.busy { throw MailError.busy }
         if ApplePush.shared.enabled { try await ApplePush.shared.disable() }
-        ApplePush.shared.activate(nil)
+        await ApplePush.shared.activate(nil)
         if let server, FileManager.default.fileExists(atPath: server.folder.path) {
             try FileManager.default.removeItem(at: server.folder)
         }

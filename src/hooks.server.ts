@@ -8,6 +8,7 @@ import { startGmailBackfill } from '$lib/server/gmail-backfill';
 import { startGmailHistoryPoll } from '$lib/server/gmail-history-poll';
 import { startGmailWatchRenewal } from '$lib/server/gmail-watch-renewal';
 import { startGoogleDataSync } from '$lib/server/google-auto-sync';
+import { appleBadgeWorker } from '$lib/server/apple-push';
 
 const subscriberKey = Symbol.for('email-check.gmail-subscribers');
 const backfillKey = Symbol.for('email-check.gmail-backfill');
@@ -28,3 +29,4 @@ outboxWorker();
 snoozeWorker();
 reminderWorker();
 attachmentWorker();
+appleBadgeWorker();

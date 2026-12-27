@@ -75,6 +75,7 @@ describe('category settings', () => {
       DROP TRIGGER emails_thread_delete;
       DROP TRIGGER emails_thread_update;
       DROP TRIGGER emails_thread_classification;
+      DROP INDEX emails_unread_useful_inbox;
       ALTER TABLE emails DROP COLUMN importance;
 			ALTER TABLE emails DROP COLUMN importance_confidence;
 			ALTER TABLE emails DROP COLUMN importance_probabilities_json;
