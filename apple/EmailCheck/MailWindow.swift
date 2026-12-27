@@ -441,6 +441,26 @@ struct MailWindow: View {
         }
     }
 
+    private var readerRow: ThreadSummary? {
+        guard navigation.organizer == nil, !navigation.selection.active,
+            let id = navigation.selected else { return nil }
+        return box.state.rows[id]
+    }
+
+    private var showsToastInReader: Bool {
+        #if os(iOS)
+            readerRow != nil && (!compact || navigation.compactColumn == .detail)
+        #else
+            false
+        #endif
+    }
+
+    @ViewBuilder private var changeToast: some View {
+        if let item = navigation.undoableChange {
+            ChangeToast(item: item)
+        }
+    }
+
     @ViewBuilder private var detail: some View {
         if let kind = navigation.organizer {
             OrganizerDetail(kind: kind, compact: compact)
@@ -448,8 +468,12 @@ struct MailWindow: View {
             ContentUnavailableView(
                 "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
                 description: Text("Choose an action in the conversation list."))
-        } else if let id = navigation.selected, let row = box.state.rows[id] {
-            Reader(row: row, focusedPane: $focusedPane).id(id)
+        } else if let row = readerRow {
+            Reader(row: row, focusedPane: $focusedPane)
+                .id(row.id)
+                #if os(iOS)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { changeToast }
+                #endif
         } else if navigation.order.isEmpty {
             ContentUnavailableView("No Conversation Selected", systemImage: "envelope.open")
         } else {
@@ -495,8 +519,8 @@ struct MailWindow: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                if let item = navigation.undoableChange {
-                    ChangeToast(item: item)
+                if !showsToastInReader {
+                    changeToast
                 }
                 if let draft = box.state.drafts.first(where: { $0.status == .waiting || $0.status == .queued }
                 ) {

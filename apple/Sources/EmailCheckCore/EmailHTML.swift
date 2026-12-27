@@ -21,8 +21,26 @@ struct RemoteImageRules {
 }
 
 struct EmailHTML {
-    static func document(_ html: String, allowRemote: Bool, inline: [String: String]) -> String {
-        var content = html
+    static func document(
+        _ html: String, allowRemote: Bool, inline: [String: String], darkMode: Bool = false
+    ) -> String {
+        let hasDarkStyles = html.range(
+            of: #"@media[^{]*prefers-color-scheme\s*:\s*dark"#,
+            options: [.regularExpression, .caseInsensitive]) != nil
+        let invert = darkMode && !hasDarkStyles
+        let canvasScheme = darkMode && hasDarkStyles ? "dark" : "light"
+
+        // Use the app appearance for email styles and picture sources.
+        let activeQuery = "(min-width: 0px)"
+        let inactiveQuery = "(max-width: 0px) and (min-width: 1px)"
+        let queryOptions: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        var content = html.replacingOccurrences(
+            of: #"\(\s*prefers-color-scheme\s*:\s*dark\s*\)"#,
+            with: darkMode ? activeQuery : inactiveQuery, options: queryOptions
+        ).replacingOccurrences(
+            of: #"\(\s*prefers-color-scheme\s*:\s*light\s*\)"#,
+            with: darkMode ? inactiveQuery : activeQuery, options: queryOptions)
+
         for (id, dataURL) in inline {
             let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
             for value in Set([id, encoded]) {
@@ -32,8 +50,15 @@ struct EmailHTML {
             }
         }
         let sources = allowRemote ? "data: https: http:" : "data:"
+        // Invert light email text and backgrounds together. Reverse the filter for media.
+        let inversionStyles = invert ? """
+            html{background:#1a1a1a}
+            body{filter:invert(0.9) hue-rotate(180deg)}
+            img,video,canvas,[background],[style*="url("]{filter:invert(1) hue-rotate(180deg)}
+            :is([background],[style*="url("]) :is(img,video,canvas,[background],[style*="url("]){filter:none}
+            """ : ""
         let head = """
-            <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src \(sources); font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;min-width:0}html{color-scheme:light dark}body{font-family:system-ui;overflow-wrap:anywhere}img,table{max-width:100%!important}img{height:auto!important}pre{white-space:pre-wrap}</style>
+            <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src \(sources); font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;min-width:0}html{color-scheme:\(canvasScheme)}body{background:Canvas;color:CanvasText;font-family:system-ui;overflow-wrap:anywhere}img,table{max-width:100%!important}img{height:auto!important}pre{white-space:pre-wrap}\(inversionStyles)</style>
             """
         return "<!doctype html><html><head>\(head)</head><body>\(content)</body></html>"
     }

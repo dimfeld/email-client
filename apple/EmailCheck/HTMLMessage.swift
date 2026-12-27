@@ -5,6 +5,7 @@ struct HTMLMessage: View {
     let thread: ThreadID
     let message: Message
     let html: String
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(Mailbox.self) private var box
     @AppStorage("remoteImageRules") private var savedRules = "[]"
     @State private var loadOnce = false
@@ -36,9 +37,13 @@ struct HTMLMessage: View {
                 }
                 .font(.callout)
             }
-            EmailWebView(document: EmailHTML.document(html, allowRemote: allowed, inline: inline), height: $height)
-                .frame(height: height)
-                .frame(maxWidth: .infinity)
+            EmailWebView(
+                document: EmailHTML.document(
+                    html, allowRemote: allowed, inline: inline, darkMode: colorScheme == .dark),
+                height: $height
+            )
+            .frame(height: height)
+            .frame(maxWidth: .infinity)
         }
         .task(id: message.id) {
             var images: [String: String] = [:]

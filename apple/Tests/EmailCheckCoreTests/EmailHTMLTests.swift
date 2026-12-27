@@ -21,3 +21,28 @@ import Testing
     let allowed = EmailHTML.document(html, allowRemote: true, inline: [:])
     #expect(allowed.contains("img-src data: https: http:"))
 }
+
+@Test func darkModeInvertsLightEmailTextAndBackgroundTogether() {
+    let html = """
+        <p style="color:#222">Styled text</p>
+        <picture><source media="(prefers-color-scheme: dark)" srcset="dark.png"><img src="light.png"></picture>
+        """
+    let dark = EmailHTML.document(html, allowRemote: false, inline: [:], darkMode: true)
+    #expect(dark.contains("color-scheme:light"))
+    #expect(dark.contains("body{filter:invert(0.9)"))
+    #expect(dark.contains("filter:invert(1)"))
+    #expect(dark.contains("media=\"(min-width: 0px)\""))
+    #expect(dark.contains("style=\"color:#222\""))
+
+    let light = EmailHTML.document(html, allowRemote: false, inline: [:], darkMode: false)
+    #expect(!light.contains("filter:invert"))
+    #expect(light.contains("media=\"(max-width: 0px) and (min-width: 1px)\""))
+}
+
+@Test func darkModeUsesSenderStylesWhenAvailable() {
+    let html = "<style>@media (prefers-color-scheme: dark){body{color:white}}</style>"
+    let document = EmailHTML.document(html, allowRemote: false, inline: [:], darkMode: true)
+    #expect(document.contains("color-scheme:dark"))
+    #expect(document.contains("@media (min-width: 0px){body{color:white}}"))
+    #expect(!document.contains("filter:invert"))
+}
