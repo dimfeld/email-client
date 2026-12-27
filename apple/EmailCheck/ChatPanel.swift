@@ -5,11 +5,24 @@ struct ChatButton: View {
     @Environment(Mailbox.self) private var box
     @Environment(MailNavigation.self) private var nav
 
+    private var title: LocalizedStringKey {
+        if context != nil { return "Ask About This Message" }
+        #if os(macOS)
+            if nav.showChatSidebar { return "Hide Chat" }
+        #endif
+        return "Chat with Email"
+    }
+
     var body: some View {
-        Button(
-            context == nil ? "Chat with Email" : "Ask About This Message",
-            systemImage: "bubble.left.and.text.bubble.right"
-        ) {
+        Button(title, systemImage: "bubble.left.and.text.bubble.right") {
+            #if os(macOS)
+                if context == nil
+                    && (nav.showChatSidebar || !nav.chat.turns.isEmpty || !nav.chat.question.isEmpty)
+                {
+                    nav.showChatSidebar.toggle()
+                    return
+                }
+            #endif
             Task {
                 do {
                     let selected = try await selectedContext()
@@ -17,11 +30,16 @@ struct ChatButton: View {
                     if nav.chat.turns.isEmpty || (selected != nil && nav.chat.context != selected) {
                         nav.chat.reset(account: nav.account, context: selected)
                     }
-                    nav.panel = .chat(selected)
+                    #if os(macOS)
+                        nav.chatInitialContext = selected
+                        nav.showChatSidebar = true
+                    #else
+                        nav.panel = .chat(selected)
+                    #endif
                 } catch { box.alert = error.localizedDescription }
             }
         }
-        .help("Chat with Email")
+        .help(title)
         .accessibilityIdentifier("emailChat")
     }
 
@@ -50,46 +68,67 @@ struct ChatPanel: View {
     @Bindable var chat: EmailChat
     @Environment(Mailbox.self) private var box
     @Environment(MailNavigation.self) private var nav
-    @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+        @Environment(\.dismiss) private var dismiss
+    #endif
     @State private var draft: OutgoingMail?
     @State private var loading = false
     @State private var issue: String?
     @FocusState private var typing: Bool
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                scope.padding(.horizontal).padding(.vertical, 10)
-                Divider()
-                conversation
-                Divider()
-                prompt.padding()
+        #if os(macOS)
+            content
+        #else
+            NavigationStack {
+                content
+                    .navigationTitle("Chat with Email")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") {
+                                chat.stop()
+                                dismiss()
+                            }.keyboardShortcut(.cancelAction)
+                        }
+                        ToolbarItem(placement: .primaryAction) { newChat }
+                    }
             }
-            .navigationTitle("Chat with Email")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            #if os(macOS)
+                HStack(spacing: 12) {
+                    Text("Chat with Email").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    newChat.help("New Chat")
+                    Button("Hide Chat", systemImage: "xmark.circle.fill") {
+                        nav.showChatSidebar = false
+                    }.help("Hide Chat")
+                }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
+                .padding(.horizontal).padding(.top, 10)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
-                        chat.stop()
-                        dismiss()
-                    }.keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("New Chat", systemImage: "square.and.pencil") {
-                        chat.reset(account: chat.account, context: initial)
-                        typing = true
-                    }.disabled(chat.busy)
-                }
-            }
-            .sheet(item: $draft) { mail in ComposerView(mail: mail) }
-            .issueAlert($issue)
+            scope.padding(.horizontal).padding(.vertical, 10)
+            Divider()
+            conversation
+            Divider()
+            prompt.padding()
         }
-        .panelSize(width: 560, height: 660)
+        .sheet(item: $draft) { mail in ComposerView(mail: mail) }
+        .issueAlert($issue)
         .onAppear { typing = !box.offline }
         .onChange(of: box.offline) { _, offline in if offline { chat.stop() } }
         .onDisappear { chat.stop() }
+    }
+
+    private var newChat: some View {
+        Button("New Chat", systemImage: "square.and.pencil") {
+            chat.reset(account: chat.account, context: initial)
+            typing = true
+        }.disabled(chat.busy)
     }
 
     private var scope: some View {
@@ -258,7 +297,9 @@ struct ChatPanel: View {
                     } else {
                         throw MailError.server(404, "The item is no longer available.")
                     }
-                    dismiss()
+                    #if os(iOS)
+                        dismiss()
+                    #endif
                 }
             }.buttonStyle(.bordered)
         } else if let id = item.itemID, let target = value.target(id, account: chat.account) {
@@ -272,7 +313,9 @@ struct ChatPanel: View {
         perform {
             try await box.openSource(target)
             nav.open(target)
-            dismiss()
+            #if os(iOS)
+                dismiss()
+            #endif
         }
     }
 

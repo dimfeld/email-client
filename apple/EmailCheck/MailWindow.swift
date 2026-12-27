@@ -25,7 +25,9 @@ enum Destination: Hashable {
 enum Panel: Identifiable {
     case settings, drafts, changes
     case importance(TodoSource)
-    case chat(ChatContext?)
+    #if os(iOS)
+        case chat(ChatContext?)
+    #endif
     case compose(OutgoingMail)
     case snooze(ThreadSummary)
 
@@ -35,7 +37,9 @@ enum Panel: Identifiable {
         case .drafts: "drafts"
         case .changes: "changes"
         case .importance(let source): "importance" + source.thread.storageKey + "/" + source.message
-        case .chat: "chat"
+        #if os(iOS)
+            case .chat: "chat"
+        #endif
         case .compose(let mail): mail.id.uuidString
         case .snooze(let row): "snooze" + row.id.storageKey
         }
@@ -52,7 +56,12 @@ final class MailNavigation {
         didSet {
             guard account != oldValue else { return }
             selection.clear()
-            chat.reset(account: account)
+            #if os(macOS)
+                // The open sidebar has its own account picker.
+                if !showChatSidebar { chat.reset(account: account) }
+            #else
+                chat.reset(account: account)
+            #endif
             selected = nil
             search = ""
             contactID = nil
@@ -90,6 +99,10 @@ final class MailNavigation {
     let schedule = CalendarNavigation()
     var schedulePresentation = MailSchedulePresentation()
     let chat = EmailChat()
+    #if os(macOS)
+        var showChatSidebar = false
+        var chatInitialContext: ChatContext?
+    #endif
     var contactID: String?
     var contactSearch = ""
 
@@ -391,6 +404,13 @@ struct MailWindow: View {
         } action: { wide in
             nav.schedulePresentation.resize(wide: wide)
         }
+        #if os(macOS)
+            .inspector(isPresented: $nav.showChatSidebar) {
+                ChatPanel(initial: nav.chatInitialContext, chat: nav.chat)
+                    .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+                    .environment(navigation)
+            }
+        #endif
         .sheet(isPresented: $nav.schedulePresentation.sheet) {
             MailScheduleView(calendar: nav.schedule)
                 .panelSize(width: 410, height: 570)
@@ -432,7 +452,9 @@ struct MailWindow: View {
                                 }
                             }
                     }.panelSize()
-                case .chat(let context): ChatPanel(initial: context, chat: navigation.chat)
+                #if os(iOS)
+                    case .chat(let context): ChatPanel(initial: context, chat: navigation.chat)
+                #endif
                 case .drafts: DraftsView()
                 case .compose(let mail): ComposerView(mail: mail)
                 case .snooze(let row): SnoozeView(row: row)
