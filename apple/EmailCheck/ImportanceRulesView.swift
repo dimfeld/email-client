@@ -10,6 +10,7 @@ struct ImportanceRulesView: View {
     @State private var level = ImportanceLevel.important
     @State private var removing: ImportanceRule?
     @State private var busy = false
+    @State private var requestID: UUID?
     @State private var issue: String?
     @State private var status: String?
 
@@ -17,7 +18,7 @@ struct ImportanceRulesView: View {
         Form {
             Section {
                 Text(account).textSelection(.enabled)
-                if busy {
+                if busy || (result == nil && issue == nil && !box.state.info.workOffline) {
                     ProgressView()
                 } else if box.state.info.workOffline {
                     Label("Turn off Work Offline to manage rules.", systemImage: "wifi.slash")
@@ -69,7 +70,7 @@ struct ImportanceRulesView: View {
                 }.disabled(busy || box.state.info.workOffline)
             }
         }
-        .task { await update(.list) }
+        .task(id: box.importanceRevision) { await update(.list, automatic: true) }
         .confirmationDialog(
             "Remove this importance rule?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -117,14 +118,22 @@ struct ImportanceRulesView: View {
         }
     }
 
-    private func update(_ action: ImportanceRequest.Action, rule: ImportanceRule? = nil) async {
+    private func update(
+        _ action: ImportanceRequest.Action, rule: ImportanceRule? = nil, automatic: Bool = false
+    ) async {
         guard !busy, !box.state.info.workOffline else { return }
-        busy = true
-        defer { busy = false }
-        issue = nil
-        status = nil
+        // A background read must keep the field in focus and yield to a later edit.
+        let id = UUID()
+        requestID = id
+        if !automatic {
+            busy = true
+            status = nil
+        }
+        defer { if !automatic { busy = false } }
+        if !automatic || result == nil { issue = nil }
         do {
             let response = try await box.importance(action, account: account, source: source, rule: rule)
+            guard requestID == id else { return }
             if result == nil, let suggestions = response.suggestions {
                 kind = suggestions.initialKind
                 pattern = suggestions.pattern(for: kind)
@@ -138,7 +147,7 @@ struct ImportanceRulesView: View {
             }
         } catch is CancellationError {
         } catch {
-            issue = error.localizedDescription
+            if requestID == id && (!automatic || result == nil) { issue = error.localizedDescription }
         }
     }
 }

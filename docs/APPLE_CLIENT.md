@@ -161,7 +161,7 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 
 The client commits each page to SQLite. It prunes older mail after a full sync. If a request fails, the next sync can continue from the pages already on disk. The server records request IDs for changes and sends so the client can retry a lost response without repeating a completed action.
 
-Allow server-sent events through the proxy without buffering. The stream sends scope names only. The first event on each connection requests a full revision check. The app combines events that arrive together and downloads only changed data. Polling also covers changes from separate processes and servers without streaming support. APNs alerts operate independently.
+Allow server-sent events through the proxy without buffering. The stream sends scope names only. The first event on each connection requests a full revision check. The app combines events that arrive together and downloads only changed mail and organizer data. Draft changes refresh the open draft list. Account changes refresh the open list of importance rules. Polling also covers changes from separate processes and servers without streaming support. APNs alerts operate independently.
 
 The v1 draft contract uses one UUID per draft and the web editor's integer version. A save without a version creates a draft. The client must supply the current version to change, discard or queue an existing draft. An attachment with `onServer: true` references a file in that draft by UUID. New files carry base64 data. A save with an explicit file list removes omitted files. An absent list keeps all files.
 

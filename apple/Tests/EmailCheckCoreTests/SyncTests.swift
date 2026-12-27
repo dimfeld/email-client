@@ -23,19 +23,30 @@ struct SyncTests {
         let first = UUID(), second = UUID()
         box.setLiveUpdates(true, scene: first)
         box.setLiveUpdates(true, scene: second)
-        try await waitForSync { box.state.info.lastSync != nil }
+        try await waitForSync { box.state.info.lastSync != nil && !box.busy }
         #expect(await service.connections == 1)
+        #expect(box.draftListRevision == 1 && box.importanceRevision == 1)
         box.setLiveUpdates(false, scene: first)
         await service.setThreads([makeThread(version: "2")])
         for _ in 0..<20 { await service.notify(["mail", "contacts"]) }
         try await waitForSync { box.state.rows[thread.id]?.version == "2" && !box.busy }
         #expect(await service.manifests == 2)
         #expect(await service.libraryCalls == 1)
+        #expect(box.draftListRevision == 1 && box.importanceRevision == 1)
+        await service.notify(["mail"])
+        await service.notify(["accounts"])
+        try await waitForSync { box.importanceRevision == 2 && !box.busy }
+        #expect(box.draftListRevision == 1)
+        await service.notify(["drafts"])
+        try await waitForSync { box.draftListRevision == 2 && !box.busy }
+        #expect(box.importanceRevision == 2)
+        #expect(await service.manifests == 4)
         await service.dropStream()
         try await waitForSync { await service.eventsSink == nil }
         await service.setThreads([makeThread(version: "3")])
         try await waitForSync { box.state.rows[thread.id]?.version == "3" && !box.busy }
         #expect(await service.connections == 2)
+        #expect(box.draftListRevision == 3 && box.importanceRevision == 3)
         try await box.configure(limit: 100, workOffline: true)
         try await waitForSync { await service.eventsSink == nil }
         await service.setThreads([])

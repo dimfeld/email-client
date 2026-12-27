@@ -28,7 +28,7 @@ struct DraftsView: View {
 
     private struct Refresh: Equatable {
         let account: String?
-        let sync: Date?
+        let revision: Int
         let offline: Bool
     }
 
@@ -72,7 +72,7 @@ struct DraftsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .refreshable { await load() }
-            .task(id: Refresh(account: account, sync: box.state.info.lastSync, offline: box.offline)) {
+            .task(id: Refresh(account: account, revision: box.draftListRevision, offline: box.offline)) {
                 await load()
             }
             .onChange(of: account) { remote = nil }

@@ -6,13 +6,14 @@ import Observation
 final class Mailbox {
     @ObservationIgnored let service: any MailService
     @ObservationIgnored let cache: MailCache
-    @ObservationIgnored private var refreshAgain = false
+    @ObservationIgnored private var pendingScopes = Set<String>()
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var delayedRefresh: Task<Void, Never>?
     @ObservationIgnored private var delayedDeadline: Date?
     @ObservationIgnored private var activeScenes = Set<UUID>()
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var eventRefresh: Task<Void, Never>?
+    @ObservationIgnored private var eventScopes = Set<String>()
     @ObservationIgnored private var libraryWaiters: [CheckedContinuation<Void, Never>] = []
     private var updatingLibrary = false
 
@@ -22,6 +23,9 @@ final class Mailbox {
     private(set) var progress: String?
     private(set) var connectionError: String?
     private(set) var syncWarning: String?
+    // These two lists load on demand. The manifest does not contain their versions.
+    private(set) var draftListRevision = 0
+    private(set) var importanceRevision = 0
     var alert: String?
 
     var busy: Bool { syncing || loadingPage || updatingLibrary }
@@ -73,6 +77,7 @@ final class Mailbox {
             listener = nil
             eventRefresh?.cancel()
             eventRefresh = nil
+            eventScopes.removeAll()
             return
         }
         guard listener == nil else { return }
@@ -101,27 +106,33 @@ final class Mailbox {
         // The first frame on every connection is "all". A manifest check picks
         // up missed changes and only downloads new versions. Bound the delay
         // even during a continuous import.
+        eventScopes.formUnion(scopes)
         guard eventRefresh == nil else { return }
         eventRefresh = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            self?.eventRefresh = nil
-            await self?.refresh()
+            guard let self else { return }
+            eventRefresh = nil
+            pendingScopes.formUnion(eventScopes)
+            eventScopes.removeAll()
+            await syncPendingScopes()
         }
     }
 
     func refresh() async {
-        guard !stopped, !state.info.workOffline else { return }
-        if syncing || loadingPage {
-            refreshAgain = true
-            return
-        }
+        pendingScopes.insert("all")
+        await syncPendingScopes()
+    }
+
+    private func syncPendingScopes() async {
+        guard !stopped, !state.info.workOffline, !syncing, !loadingPage, !pendingScopes.isEmpty else { return }
         syncing = true
         defer {
             syncing = false
             progress = nil
         }
         repeat {
-            refreshAgain = false
+            let changes = pendingScopes
+            pendingScopes.removeAll()
             syncWarning = nil
             do {
                 try checkActive()
@@ -147,6 +158,8 @@ final class Mailbox {
                     try await cache.finish(manifest, library: library, requestedExtras: extras)
                     await reload()
                 }
+                if !changes.isDisjoint(with: ["all", "drafts"]) { draftListRevision += 1 }
+                if !changes.isDisjoint(with: ["all", "accounts"]) { importanceRevision += 1 }
             } catch is CancellationError {
                 return
             } catch {
@@ -157,7 +170,7 @@ final class Mailbox {
                 return
             }
             await reload()
-        } while refreshAgain
+        } while !pendingScopes.isEmpty
     }
 
     // A sync can start while an editor saves. Serialize the library requests and
@@ -355,7 +368,7 @@ final class Mailbox {
         defer {
             loadingPage = false
             progress = nil
-            if refreshAgain { scheduleRefresh() }
+            if !pendingScopes.isEmpty { Task { await syncPendingScopes() } }
         }
         let result = try await service.list(query)
         try await download(result.threads)
