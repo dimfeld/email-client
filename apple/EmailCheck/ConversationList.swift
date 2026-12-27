@@ -40,9 +40,11 @@ struct ConversationList: View {
         MailSearch(focusedPane: focusedPane) { showingSuggestions in
             List(selection: listSelection(rows)) {
                 if !filtering {
-                    FilterBar(filter: $filter, folder: folder)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                    #if os(iOS)
+                        FilterBar(filter: $filter, folder: folder)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                    #endif
                 } else {
                     if let library = box.state.library, organizerMatches != OrganizerMatches() {
                         organizerSection(library)
@@ -102,6 +104,14 @@ struct ConversationList: View {
             .listStyle(.plain)
             .focused(focusedPane, equals: .list)
             #if os(macOS)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if !filtering {
+                        FilterBar(filter: $filter, folder: folder)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity)
+                            .background(.bar)
+                    }
+                }
                 .onDeleteCommand {
                     guard focusedPane.wrappedValue != .search, nav.panel == nil, box.alert == nil else { return }
                     if nav.selection.active {

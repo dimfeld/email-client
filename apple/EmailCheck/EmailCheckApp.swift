@@ -14,7 +14,7 @@ struct EmailCheckApp: App {
             Window("Email Check", id: "mail") {
                 RootView()
                     .environment(session)
-                    .frame(minWidth: 840, minHeight: 540)
+                    .frame(minWidth: session.mailbox == nil ? MailWindow.minimumWidth : nil, minHeight: 540)
             }
             .defaultSize(width: 1240, height: 810)
             .commands {

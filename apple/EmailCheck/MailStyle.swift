@@ -151,7 +151,14 @@ struct FilterBar: View {
                     .mailTapTarget()
             }
         } else {
-            picker.pickerStyle(.segmented).labelsHidden()
+            #if os(macOS)
+                ViewThatFits(in: .horizontal) {
+                    picker.pickerStyle(.segmented).labelsHidden()
+                    picker.pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                }
+            #else
+                picker.pickerStyle(.segmented).labelsHidden()
+            #endif
         }
     }
 

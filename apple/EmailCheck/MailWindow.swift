@@ -248,6 +248,7 @@ struct MailWindow: View {
         @State private var narrowWindow = false
         private var compact: Bool { sizeClass == .compact }
     #else
+        static let minimumWidth: CGFloat = 840
         private let compact = false
     #endif
     @State private var navigation = MailNavigation()
@@ -287,19 +288,10 @@ struct MailWindow: View {
                 .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
             }
         } detail: {
-            if let kind = navigation.organizer {
-                OrganizerDetail(kind: kind, compact: compact)
-            } else if navigation.selection.active {
-                ContentUnavailableView(
-                    "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
-                    description: Text("Choose an action in the conversation list."))
-            } else if let id = navigation.selected, let row = box.state.rows[id] {
-                Reader(row: row, focusedPane: $focusedPane).id(id)
-            } else {
-                ContentUnavailableView(
-                    "Select a Conversation", systemImage: "envelope.open",
-                    description: Text("\(box.state.rows.count) conversations saved on this device"))
-            }
+            detail
+                #if os(macOS)
+                    .frame(minWidth: 330)
+                #endif
         }
         .navigationSplitViewStyle(.balanced)
         .task(id: ApplePush.shared.destination) {
@@ -387,6 +379,22 @@ struct MailWindow: View {
         }
     }
 
+    @ViewBuilder private var detail: some View {
+        if let kind = navigation.organizer {
+            OrganizerDetail(kind: kind, compact: compact)
+        } else if navigation.selection.active {
+            ContentUnavailableView(
+                "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
+                description: Text("Choose an action in the conversation list."))
+        } else if let id = navigation.selected, let row = box.state.rows[id] {
+            Reader(row: row, focusedPane: $focusedPane).id(id)
+        } else {
+            ContentUnavailableView(
+                "Select a Conversation", systemImage: "envelope.open",
+                description: Text("\(box.state.rows.count) conversations saved on this device"))
+        }
+    }
+
     var body: some View {
         @Bindable var nav = navigation
         let compact = compact
@@ -405,6 +413,8 @@ struct MailWindow: View {
             nav.schedulePresentation.resize(wide: wide)
         }
         #if os(macOS)
+            // Size the mail columns first so AppKit can add the inspector's width to the window minimum.
+            .frame(minWidth: Self.minimumWidth)
             .inspector(isPresented: $nav.showChatSidebar) {
                 ChatPanel(initial: nav.chatInitialContext, chat: nav.chat)
                     .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
