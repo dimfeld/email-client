@@ -150,7 +150,9 @@ struct ChatPanel: View {
         }
         .sheet(item: $draft) { mail in ComposerView(mail: mail) }
         .issueAlert($issue)
-        .onAppear { typing = !box.offline }
+        #if os(iOS)
+            .onAppear { typing = !box.offline }
+        #endif
         .onChange(of: box.offline) { _, offline in if offline { chat.stop() } }
         .onDisappear { chat.stop() }
     }
@@ -369,6 +371,16 @@ struct ChatPanel: View {
                 TextField("Ask a question", text: $chat.question, axis: .vertical)
                     .lineLimit(1...6).textFieldStyle(.roundedBorder).focused($typing)
                     .disabled(chat.busy || box.offline)
+                    #if os(macOS)
+                        .background {
+                            if nav.showChatSidebar {
+                                ChatPromptFocus {
+                                    guard nav.showChatSidebar, !chat.busy, !box.offline else { return }
+                                    typing = true
+                                }
+                            }
+                        }
+                    #endif
                 if chat.busy {
                     Button("Stop", systemImage: "stop.fill") { chat.stop() }
                         .buttonStyle(.bordered)
@@ -385,3 +397,26 @@ struct ChatPanel: View {
         }
     }
 }
+
+#if os(macOS)
+    private struct ChatPromptFocus: NSViewRepresentable {
+        let focus: () -> Void
+
+        func makeNSView(context: Context) -> Attachment { Attachment() }
+        func updateNSView(_ view: Attachment, context: Context) { view.focus = focus }
+
+        final class Attachment: NSView {
+            var focus: (() -> Void)?
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                guard let window else { return }
+                // The inspector can appear before AppKit attaches the prompt to the window.
+                DispatchQueue.main.async { [weak self] in
+                    guard self?.window === window else { return }
+                    self?.focus?()
+                }
+            }
+        }
+    }
+#endif
