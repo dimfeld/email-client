@@ -184,7 +184,6 @@ struct ConversationList: View {
                         .disabled(box.busy || box.state.info.workOffline)
                     #if os(macOS)
                         Button("Compose", systemImage: "square.and.pencil") { nav.compose(in: box) }
-                            .keyboardShortcut("n", modifiers: .command)
                             .help("Compose (⌘N)")
                             .disabled(box.state.info.accounts.isEmpty)
                             .accessibilityIdentifier("compose")

@@ -69,7 +69,9 @@ struct DraftsView: View {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
                         .disabled(box.offline || loading || busy)
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
             }
             .refreshable { await load() }
             .task(id: Refresh(account: account, revision: box.draftListRevision, offline: box.offline)) {

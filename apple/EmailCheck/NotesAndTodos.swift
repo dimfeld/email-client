@@ -35,12 +35,20 @@ struct NotesList: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("New Note", systemImage: "square.and.pencil", action: add)
-                    .keyboardShortcut("n", modifiers: .command)
+                    #if os(iOS)
+                        .keyboardShortcut("n", modifiers: .command)
+                    #endif
                     .help("New Note (⌘N)")
                     .accessibilityIdentifier("newNote")
                     .disabled(creating || box.state.info.workOffline)
             }
         }
+        #if os(macOS)
+            .focusedSceneValue(
+                \.newOrganizerItem,
+                NewOrganizerItem(
+                    title: "New Note", action: creating || box.state.info.workOffline ? nil : add))
+        #endif
     }
 
     private func add() {
@@ -146,10 +154,12 @@ struct TodoList: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("New To-do", systemImage: "plus") { focused = true }
-                    .keyboardShortcut("n", modifiers: .command)
+                Button("New To-do", systemImage: "plus", action: startAdding)
+                    #if os(iOS)
+                        .keyboardShortcut("n", modifiers: .command)
+                    #endif
                     .help("New To-do (⌘N)")
-                    .disabled(box.state.info.workOffline)
+                    .disabled(adding || box.state.info.workOffline)
             }
             #if os(iOS)
                 ToolbarItem(placement: .primaryAction) {
@@ -157,7 +167,15 @@ struct TodoList: View {
                 }
             #endif
         }
+        #if os(macOS)
+            .focusedSceneValue(
+                \.newOrganizerItem,
+                NewOrganizerItem(
+                    title: "New To-do", action: adding || box.state.info.workOffline ? nil : startAdding))
+        #endif
     }
+
+    private func startAdding() { focused = true }
 
     private var quickAdd: some View {
         HStack(spacing: 8) {

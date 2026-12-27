@@ -19,8 +19,7 @@ struct EmailCheckApp: App {
             .defaultSize(width: 1240, height: 810)
             .commands {
                 SidebarCommands()
-                ChatCommands()
-                CommandGroup(replacing: .newItem) {}
+                MailCommands()
             }
         #else
             WindowGroup {
@@ -29,6 +28,64 @@ struct EmailCheckApp: App {
         #endif
     }
 }
+
+#if os(macOS)
+    struct NewOrganizerItem {
+        let title: String
+        let action: (@MainActor () -> Void)?
+    }
+
+    extension FocusedValues {
+        @Entry var newOrganizerItem: NewOrganizerItem?
+    }
+
+    private struct MailCommands: Commands {
+        @FocusedValue(MailNavigation.self) private var nav
+        @FocusedValue(Mailbox.self) private var box
+        @FocusedValue(\.newOrganizerItem) private var newOrganizerItem
+
+        private var unavailable: Bool {
+            guard let nav, let box else { return true }
+            return nav.panel != nil || nav.schedulePresentation.sheet || box.alert != nil
+        }
+
+        var body: some Commands {
+            let blocked = unavailable
+            let inMail = nav?.folder != nil
+            let showSchedule = inMail && nav?.schedulePresentation.sidebar == true
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { nav?.panel = .settings }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .disabled(blocked)
+            }
+            CommandGroup(replacing: .newItem) {
+                if let newOrganizerItem {
+                    Button(newOrganizerItem.title) { newOrganizerItem.action?() }
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(blocked || newOrganizerItem.action == nil)
+                }
+                Button("New Message") {
+                    if let box { nav?.compose(in: box) }
+                }
+                .keyboardShortcut(newOrganizerItem == nil ? KeyboardShortcut("n", modifiers: .command) : nil)
+                .disabled(blocked || (box?.state.info.accounts.isEmpty ?? true))
+                Button("Drafts & Outbox…") { nav?.panel = .drafts }
+                    .disabled(blocked)
+            }
+            CommandGroup(after: .sidebar) {
+                Button(nav?.showChatSidebar == true ? "Hide Chat" : "Show Chat") {
+                    if let box { nav?.activateChat(in: box) }
+                }
+                .keyboardShortcut("\\", modifiers: .control)
+                .disabled(blocked)
+                Button(showSchedule ? "Hide Schedule" : "Show Schedule") {
+                    nav?.schedulePresentation.toggle()
+                }
+                .disabled(blocked || !inMail)
+            }
+        }
+    }
+#endif
 
 struct RootView: View {
     @Environment(AppSession.self) private var session

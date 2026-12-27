@@ -1,30 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
-    private struct ToggleChatKey: FocusedValueKey {
-        typealias Value = @MainActor () -> Void
-    }
-
-    extension FocusedValues {
-        var toggleChat: (@MainActor () -> Void)? {
-            get { self[ToggleChatKey.self] }
-            set { self[ToggleChatKey.self] = newValue }
-        }
-    }
-
-    struct ChatCommands: Commands {
-        @FocusedValue(\.toggleChat) private var toggleChat
-
-        var body: some Commands {
-            CommandGroup(after: .sidebar) {
-                Button("Toggle Chat") { toggleChat?() }
-                    .keyboardShortcut("\\", modifiers: .control)
-                    .disabled(toggleChat == nil)
-            }
-        }
-    }
-#endif
-
 struct ChatButton: View {
     var context: ChatContext?
     @Environment(Mailbox.self) private var box
@@ -86,8 +61,9 @@ extension MailNavigation {
         {
             return .item(ChatItem(kind: .todo, id: item.id), title: item.title)
         }
-        guard folder != nil, let id = selected,
-            let message = try await box.cache.thread(id)?.messages.last, id == selected
+        guard folder != nil, !selection.active, let id = visibleSelection,
+            let message = try await box.cache.thread(id)?.messages.last,
+            folder != nil, !selection.active, id == visibleSelection
         else { return nil }
         return .email(
             TodoSource(account: id.account, key: id.key, message: message.id), title: message.subject)
@@ -167,7 +143,7 @@ struct ChatPanel: View {
     private var scope: some View {
         VStack(alignment: .leading, spacing: 6) {
             Picker(
-                "Search",
+                "Account",
                 selection: Binding(
                     get: { chat.account },
                     set: { account in
@@ -180,17 +156,21 @@ struct ChatPanel: View {
                 }
             }
             .pickerStyle(.menu).disabled(chat.busy)
+            .help("Changing the account starts a new chat.")
             if let context = chat.context {
                 HStack {
                     Label(context.title.isEmpty ? "Untitled" : context.title, systemImage: symbol(context))
-                        .lineLimit(1).foregroundStyle(.secondary)
-                    Spacer()
+                        .lineLimit(2).foregroundStyle(.secondary)
+                        .help(context.title)
+                    Spacer(minLength: 0)
                     if chat.turns.isEmpty && !chat.busy {
                         Button("Remove Context", systemImage: "xmark.circle.fill") {
                             let question = chat.question
                             chat.reset(account: chat.account)
                             chat.question = question
-                        }.labelStyle(.iconOnly).buttonStyle(.borderless)
+                        }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        .help("Remove Context")
                     }
                 }.font(.callout)
             }
@@ -209,10 +189,12 @@ struct ChatPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if chat.turns.isEmpty && !chat.busy {
-                        Text(
-                            "Ask about downloaded mail, notes and to-dos. OpenAI and, if configured, Jev receive relevant content. Requested changes take effect immediately. You review and send drafts yourself."
-                        )
-                        .foregroundStyle(.secondary)
+                        Text("Ask about downloaded mail, notes and to-dos.").font(.headline)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("OpenAI receives relevant content. If you use Jev, it also receives this content.")
+                            Text("Requested changes take effect immediately. You review and send drafts yourself.")
+                        }
+                        .font(.callout).foregroundStyle(.secondary)
                         Button("Triage Inbox", systemImage: "tray.full") {
                             chat.question =
                                 "Summarize recent inbox mail that needs attention. Do not change messages or create drafts."
@@ -388,6 +370,7 @@ struct ChatPanel: View {
                     Button("Ask", systemImage: "arrow.up") { chat.ask(in: box) }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.return, modifiers: .command)
+                        .help("Ask (⌘Return)")
                         .disabled(
                             box.offline || loading
                                 || chat.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

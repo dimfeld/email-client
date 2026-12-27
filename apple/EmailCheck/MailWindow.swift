@@ -437,7 +437,8 @@ struct MailWindow: View {
                     .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
                     .environment(navigation)
             }
-            .focusedSceneValue(\.toggleChat) { navigation.activateChat(in: box) }
+            .focusedSceneValue(navigation)
+            .focusedSceneValue(box)
         #endif
         .sheet(isPresented: $nav.schedulePresentation.sheet) {
             MailScheduleView(calendar: nav.schedule)
@@ -476,7 +477,7 @@ struct MailWindow: View {
                         ImportanceRulesView(account: source.account, source: source)
                             .toolbar {
                                 ToolbarItem(placement: .confirmationAction) {
-                                    Button("Done") { nav.panel = nil }
+                                    Button("Done") { nav.panel = nil }.keyboardShortcut(.cancelAction)
                                 }
                             }
                     }.panelSize()
@@ -628,7 +629,11 @@ private struct Sidebar: View {
                         nav.panel = .settings
                     } label: {
                         Label("Settings", systemImage: "gearshape")
-                    }.keyboardShortcut(",", modifiers: .command)
+                    }
+                    #if os(iOS)
+                        .keyboardShortcut(",", modifiers: .command)
+                    #endif
+                    .help("Settings (⌘,)")
                     Spacer()
                     if box.pendingCount > 0 {
                         Button {
@@ -636,6 +641,7 @@ private struct Sidebar: View {
                         } label: {
                             Label("\(box.pendingCount)", systemImage: "arrow.triangle.2.circlepath")
                         }
+                        .help(box.state.pending.isEmpty ? "Drafts & Outbox" : "Pending Changes")
                     }
                 }
                 .buttonStyle(.plain)

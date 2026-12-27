@@ -61,6 +61,7 @@ struct MailScheduleView: View {
                         .labelStyle(.iconOnly).mailTapTarget()
                 }
                 .help("Close Schedule")
+                .keyboardShortcut(nav.schedulePresentation.sheet ? .cancelAction : nil)
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 12).padding(.vertical, 8)

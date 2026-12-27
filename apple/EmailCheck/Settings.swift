@@ -160,7 +160,9 @@ struct ServerSettings: View {
             .formStyle(.grouped)
             .navigationTitle("Settings")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
             }
             .confirmationDialog(
                 "Clear saved mail, pins, files, contacts, calendar, notes and to-dos on this device?",
@@ -208,7 +210,9 @@ struct PendingChangesView: View {
     var body: some View {
         NavigationStack {
             PendingList().toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
             }
         }
         .panelSize()

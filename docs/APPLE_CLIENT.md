@@ -48,7 +48,7 @@ To rotate the token, change it on the server and restart the server. In each app
 - Open an attachment while connected to save its contents. Look for **Saved offline**. You can also pin a conversation and select **Save All Files**. The app shows the download size first. It saves files from all messages in the conversation. If a download stops, select **Save All Files** again to get the remaining files. If a sync removes the conversation or the file from the server, the app also removes its saved copy.
 - Search runs on the device first. Try `"field guide"`, `from:example.org`, `to:alex@example.org`, `in:starred` or `after:2026-01-01 before:2026-02-01`. Dates use UTC. **Search All Mail on Server** searches the server's local mail when more mail is available.
 - Type part of a name, email address or domain in **Search mail**. Select a suggestion to complete a `from:` filter. For recipients, type `to:` first. For example, `in:starred to:ma` keeps the starred filter. Use the arrow keys and Return to choose a suggestion. Escape closes the list. Offline suggestions use contacts and mail saved on this device.
-- The reader shows text and links. You can expand earlier messages and quoted text.
+- The reader shows text and links. You can expand earlier messages and quoted text. On Mac, select **Details** beside the sender to see and copy the From, To and Cc addresses.
 - Expand the category on a received message to see classification confidence and the probabilities for action items and reminders. Older messages can have fewer results. A pending classification has no results yet.
 - Select **Importance Rules** in a message menu to start a rule with the sender, domain or subject. The app shows which rule matches the message. Use **Settings → Importance Rules** to manage rules by account. The server applies these rules to new messages. Changes need a connection.
 - While the app is active, server changes start a sync. The app also checks for changes each minute and when you return to the app or reconnect. **Work Offline** stops the live connection and new sync requests. This setting stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**.
@@ -76,6 +76,8 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 | Control-1 through Control-9 | Select an account in menu order                |
 
 Command-N also opens the composer. On iPhone and iPad, swipe a row for common actions. The conversation menu includes pinning and snooze controls.
+
+On Mac, use **File → New Message** or **File → Drafts & Outbox** from any view. In Notes and To-dos, Command-N creates a note or starts a to-do. Use Command-Comma to open Settings. Use Control-Backslash to show or hide Chat. The **View** menu also has commands for Chat and the mail schedule.
 
 ## View the daily schedule in Mail
 
@@ -116,6 +118,8 @@ Read status, stars, archive, move to inbox, snooze, cancel snooze and move to Tr
 Open **Settings → Pending Changes** to review a rejected action. Retry after you fix the account connection or remove the pending change. Removing a pending change cannot reverse a change that Gmail already accepted.
 
 ### Compose and share drafts
+
+On Mac, select **Show Cc/Bcc** to add copies. Type part of a name or an address in To, Cc or Bcc to see matching contacts. Press Return to move to the next field. Press Command-Return to review the recipients and files before you send.
 
 Use the formatting bar to style text, make lists, insert links or add images. The editor keeps HTML and a plain text copy. Pasted text uses the current format. The editor blocks remote images. You can attach up to 100 files with a total size of 25 MiB. The server checks the final encoded message against the Gmail size limit. Forwarding includes the original attachments.
 
