@@ -44,6 +44,12 @@ describe('Google data normalization', () => {
           end: { dateTime: '2026-09-20T10:00:00-10:00' },
           organizer: { email: 'owner@example.com' },
           attendees: [{ email: 'guest@example.com' }],
+          conferenceData: {
+            entryPoints: [
+              { entryPointType: 'phone', uri: 'tel:+15550100' },
+              { entryPointType: 'video', uri: 'https://zoom.us/j/123456789' },
+            ],
+          },
         },
         'primary'
       )
@@ -53,13 +59,21 @@ describe('Google data normalization', () => {
       allDay: false,
       organizer: 'owner@example.com',
       attendees: ['guest@example.com'],
+      meetingLink: 'https://zoom.us/j/123456789',
     });
     expect(
       normalizeCalendarEvent(
-        { id: 'event-2', start: { date: '2026-09-21' }, end: { date: '2026-09-22' } },
+        {
+          id: 'event-2',
+          start: { date: '2026-09-21' },
+          end: { date: '2026-09-22' },
+          conferenceData: {
+            entryPoints: [{ entryPointType: 'video', uri: 'file:///local' }],
+          },
+        },
         'primary'
-      ).allDay
-    ).toBe(true);
+      )
+    ).toMatchObject({ allDay: true, meetingLink: null });
   });
 });
 
@@ -104,6 +118,7 @@ describe('Google contacts and calendar sync', () => {
           {
             id: 'event',
             summary: 'Meeting',
+            hangoutLink: 'https://meet.google.com/abc-defg-hij',
             start: { dateTime: '2026-09-20T09:00:00-10:00' },
             end: { dateTime: '2026-09-20T10:00:00-10:00' },
           },
@@ -122,7 +137,11 @@ describe('Google contacts and calendar sync', () => {
     expect(listContacts(database).map((contact) => contact.displayName)).toEqual(['One', 'Two']);
     expect(listContacts(database)[0].photoUrl).toBe('https://lh3.googleusercontent.com/one');
     expect(listCalendars(database)[0]).toMatchObject({ calendarId: 'primary', summary: 'Main' });
-    expect(listCalendarEvents(database)[0]).toMatchObject({ eventId: 'event', summary: 'Meeting' });
+    expect(listCalendarEvents(database)[0]).toMatchObject({
+      eventId: 'event',
+      summary: 'Meeting',
+      meetingLink: 'https://meet.google.com/abc-defg-hij',
+    });
     expect(calls.filter((url) => url.includes('connections'))).toHaveLength(2);
     database.close();
   });
@@ -364,6 +383,7 @@ describe('Google contacts and calendar sync', () => {
                 {
                   id: 'keep',
                   summary: 'Updated',
+                  hangoutLink: 'https://meet.google.com/abc-defg-hij',
                   start: { date: '2026-09-20' },
                   end: { date: '2026-09-21' },
                 },
@@ -414,6 +434,9 @@ describe('Google contacts and calendar sync', () => {
       ['keep', 'Updated'],
       ['new-event', '(No title)'],
     ]);
+    expect(listCalendarEvents(database)[0].meetingLink).toBe(
+      'https://meet.google.com/abc-defg-hij'
+    );
     const primaryIncremental = eventCalls.find(
       (call) => call.params?.syncToken === 'events-sync-1'
     );

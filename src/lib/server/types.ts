@@ -176,6 +176,7 @@ export type SyncedCalendarEvent = {
   allDay: boolean;
   status: string;
   htmlLink: string | null;
+  meetingLink?: string | null;
   organizer: string | null;
   attendees: string[];
   responseStatus?: string | null;

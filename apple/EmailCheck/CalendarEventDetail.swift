@@ -36,14 +36,19 @@ struct CalendarEventDetail: View {
                         Text(status.capitalized).foregroundStyle(.secondary)
                     }
                 }.textSelection(.enabled)
+                if let meeting = webURL(event.meetingLink) {
+                    Link(destination: meeting) {
+                        Label("Join Meeting", systemImage: "video")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help(meeting.absoluteString)
+                }
                 if event.canRespond { responseControls }
                 field("Location", value: event.location)
                 field("Organizer", value: event.organizer)
                 field("Attendees", value: event.attendees.joined(separator: "\n"))
                 field("Description", value: event.description)
-                if let link = event.htmlLink, let url = URL(string: link),
-                    ["https", "http"].contains(url.scheme?.lowercased() ?? "")
-                {
+                if let url = webURL(event.htmlLink) {
                     Link("Open in Google Calendar", destination: url)
                 }
             }
@@ -51,6 +56,14 @@ struct CalendarEventDetail: View {
             .padding(16)
         }
         .navigationTitle("Event")
+    }
+
+    private func webURL(_ link: String?) -> URL? {
+        guard let link, let url = URL(string: link), url.host != nil,
+            url.user == nil, url.password == nil,
+            ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+        else { return nil }
+        return url
     }
 
     @ViewBuilder private func field(_ title: String, value: String?) -> some View {

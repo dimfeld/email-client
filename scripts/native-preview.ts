@@ -229,6 +229,7 @@ replaceCalendars(
       allDay: false,
       status: 'confirmed',
       htmlLink: null,
+      meetingLink: 'https://meet.google.com/abc-defg-hij',
       organizer: 'maya@example.net',
       attendees: [account],
       responseStatus: 'needsAction',

@@ -259,6 +259,7 @@ struct CalendarEntry: Codable, Identifiable, Equatable, Sendable {
     let responseStatus: String?
     var status: String?
     var htmlLink: String?
+    var meetingLink: String?
 
     var calendarKey: String { accountEmail + "\0" + calendarId }
     var id: String { calendarKey + "\0" + eventId }

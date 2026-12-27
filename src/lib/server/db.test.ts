@@ -9,6 +9,7 @@ import {
   createDatabase,
   deleteImportanceRule,
   getEmail,
+  getGoogleSyncProgress,
   getGoogleSyncState,
   listAccounts,
   listCalendarEventsBetween,
@@ -19,6 +20,7 @@ import {
   saveImportanceRule,
   setAccountAlias,
   setAccountDisplayName,
+  startGoogleSync,
   upsertAccount,
   upsertEmails,
 } from './db';
@@ -219,6 +221,27 @@ describe('Google OAuth account migration', () => {
 });
 
 describe('calendar event range listing', () => {
+  it('refreshes calendar events after adding conference links', () => {
+    directory = mkdtempSync(join(tmpdir(), 'email-check-calendar-'));
+    const path = join(directory, 'mail.sqlite');
+    const account = 'owner@example.com';
+    database = createDatabase(path);
+    upsertAccount(database, { email: account, refreshToken: 'token' });
+    database.exec(`UPDATE accounts SET calendar_list_sync_token = 'list';
+      INSERT INTO calendars (account_email, calendar_id, sync_token, updated_at)
+      VALUES ('owner@example.com', 'primary', 'events', '2026-09-20');`);
+    startGoogleSync(database, account, 'calendar');
+    database.exec(`ALTER TABLE calendar_events DROP COLUMN meeting_link;
+      ALTER TABLE google_sync_calendar_events DROP COLUMN meeting_link;`);
+    database.close();
+
+    database = createDatabase(path);
+    const sync = getGoogleSyncState(database, account);
+    expect(sync.calendarListSyncToken).toBe('list');
+    expect(sync.calendarEventSyncTokens.get('primary')).toBeNull();
+    expect(getGoogleSyncProgress(database, account, 'calendar')).toBeNull();
+  });
+
   it('returns events that may touch the requested days', () => {
     database = createDatabase(':memory:');
     upsertAccount(database, { email: 'owner@example.com', refreshToken: 'token' });

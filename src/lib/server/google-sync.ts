@@ -81,6 +81,27 @@ function emailFrom(value: unknown): string | null {
     : null;
 }
 
+function meetingLink(event: Record<string, unknown>): string | null {
+  const conference = event.conferenceData as { entryPoints?: unknown } | undefined;
+  const entryPoints = Array.isArray(conference?.entryPoints) ? conference.entryPoints : [];
+  const candidates = [
+    ...entryPoints.filter((entry) => entry?.entryPointType === 'video').map((entry) => entry.uri),
+    event.hangoutLink,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const url = URL.parse(candidate);
+    if (
+      url &&
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      !url.username &&
+      !url.password
+    )
+      return url.href;
+  }
+  return null;
+}
+
 export function normalizeCalendarEvent(
   event: Record<string, unknown>,
   calendarId: string
@@ -100,6 +121,7 @@ export function normalizeCalendarEvent(
     allDay: start.allDay,
     status: typeof event.status === 'string' ? event.status : '',
     htmlLink: typeof event.htmlLink === 'string' ? event.htmlLink : null,
+    meetingLink: meetingLink(event),
     organizer: emailFrom(event.organizer),
     responseStatus:
       (Array.isArray(event.attendees) ? event.attendees : []).find((item) => item.self === true)

@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS calendar_events (
   all_day INTEGER NOT NULL DEFAULT 0 CHECK (all_day IN (0, 1)),
   status TEXT NOT NULL DEFAULT '',
   html_link TEXT,
+  meeting_link TEXT,
   organizer TEXT,
   attendees_json TEXT NOT NULL DEFAULT '[]',
   response_status TEXT,
@@ -285,6 +286,7 @@ CREATE TABLE IF NOT EXISTS google_sync_calendar_events (
   all_day INTEGER NOT NULL DEFAULT 0 CHECK (all_day IN (0, 1)),
   status TEXT NOT NULL DEFAULT '',
   html_link TEXT,
+  meeting_link TEXT,
   organizer TEXT,
   attendees_json TEXT NOT NULL DEFAULT '[]',
   response_status TEXT,
@@ -378,12 +380,24 @@ export function createDatabase(path = defaultPath): DatabaseSync {
   if (!stagedCalendarColumns.some((column) => column.name === 'sync_token')) {
     database.exec('ALTER TABLE google_sync_calendars ADD COLUMN sync_token TEXT');
   }
-  for (const table of ['calendar_events', 'google_sync_calendar_events']) {
-    const columns = database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-    if (!columns.some((column) => column.name === 'response_status'))
-      database.exec(`ALTER TABLE ${table} ADD COLUMN response_status TEXT`);
-  }
   withTransaction(database, 'all', () => {
+    let addedMeetingLink = false;
+    for (const table of ['calendar_events', 'google_sync_calendar_events']) {
+      const columns = database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!columns.some((column) => column.name === 'response_status'))
+        database.exec(`ALTER TABLE ${table} ADD COLUMN response_status TEXT`);
+      if (!columns.some((column) => column.name === 'meeting_link')) {
+        database.exec(`ALTER TABLE ${table} ADD COLUMN meeting_link TEXT`);
+        addedMeetingLink = true;
+      }
+    }
+    if (addedMeetingLink) {
+      // Fetch existing events again to get conference details that were not saved.
+      database.exec(`UPDATE calendars SET sync_token = NULL;
+        DELETE FROM google_sync_calendar_events;
+        DELETE FROM google_sync_calendars;
+        DELETE FROM google_sync_progress WHERE sync_type = 'calendar';`);
+    }
     const exists = database
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'categories'")
       .get();
@@ -1036,12 +1050,13 @@ export function applyCalendarEventsIncrementalSync(
         .run(accountEmail, calendarId);
     const upsert = database.prepare(`INSERT INTO calendar_events
 			(account_email, calendar_id, event_id, summary, description, location, start_at, end_at,
-			 all_day, status, html_link, organizer, attendees_json, response_status, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 all_day, status, html_link, meeting_link, organizer, attendees_json, response_status, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(account_email, calendar_id, event_id) DO UPDATE SET summary = excluded.summary,
 				description = excluded.description, location = excluded.location, start_at = excluded.start_at,
 				end_at = excluded.end_at, all_day = excluded.all_day, status = excluded.status,
-				html_link = excluded.html_link, organizer = excluded.organizer,
+				html_link = excluded.html_link, meeting_link = excluded.meeting_link,
+				organizer = excluded.organizer,
 				attendees_json = excluded.attendees_json, response_status = excluded.response_status, updated_at = excluded.updated_at`);
     for (const event of events)
       upsert.run(
@@ -1056,6 +1071,7 @@ export function applyCalendarEventsIncrementalSync(
         event.allDay ? 1 : 0,
         event.status,
         event.htmlLink,
+        event.meetingLink ?? null,
         event.organizer,
         JSON.stringify(event.attendees),
         event.responseStatus ?? null,
@@ -1262,9 +1278,9 @@ export function finalizeGoogleSync(database: DatabaseSync, accountEmail: string)
     database
       .prepare(`INSERT INTO calendar_events
 			(account_email, calendar_id, event_id, summary, description, location, start_at, end_at,
-			 all_day, status, html_link, organizer, attendees_json, response_status, updated_at)
+			 all_day, status, html_link, meeting_link, organizer, attendees_json, response_status, updated_at)
 			SELECT account_email, calendar_id, event_id, summary, description, location, start_at, end_at,
-			 all_day, status, html_link, organizer, attendees_json, response_status, ?
+			 all_day, status, html_link, meeting_link, organizer, attendees_json, response_status, ?
 			FROM google_sync_calendar_events WHERE account_email = ? AND sync_id = ?`)
       .run(syncedAt, accountEmail, calendar.syncId);
     database
@@ -1379,12 +1395,13 @@ export function saveCalendarEventsSyncPage(
   withTransaction(database, 'calendar', () => {
     const insert = database.prepare(`INSERT INTO google_sync_calendar_events
 			(account_email, sync_id, calendar_id, event_id, summary, description, location, start_at, end_at,
-			 all_day, status, html_link, organizer, attendees_json, response_status)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 all_day, status, html_link, meeting_link, organizer, attendees_json, response_status)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(account_email, sync_id, calendar_id, event_id) DO UPDATE SET
 				summary = excluded.summary, description = excluded.description, location = excluded.location,
 				start_at = excluded.start_at, end_at = excluded.end_at, all_day = excluded.all_day,
-				status = excluded.status, html_link = excluded.html_link, organizer = excluded.organizer,
+				status = excluded.status, html_link = excluded.html_link, meeting_link = excluded.meeting_link,
+				organizer = excluded.organizer,
 				attendees_json = excluded.attendees_json, response_status = excluded.response_status`);
     for (const event of events) {
       insert.run(
@@ -1400,6 +1417,7 @@ export function saveCalendarEventsSyncPage(
         event.allDay ? 1 : 0,
         event.status,
         event.htmlLink,
+        event.meetingLink ?? null,
         event.organizer,
         JSON.stringify(event.attendees),
         event.responseStatus ?? null
@@ -1513,8 +1531,8 @@ export function replaceCalendars(
 		VALUES (?, ?, ?, ?, ?, ?, ?)`);
   const insertEvent = database.prepare(`INSERT INTO calendar_events
 		(account_email, calendar_id, event_id, summary, description, location, start_at, end_at,
-		 all_day, status, html_link, organizer, attendees_json, response_status, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+		 all_day, status, html_link, meeting_link, organizer, attendees_json, response_status, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   withTransaction(database, 'calendar', () => {
     database.prepare('DELETE FROM calendars WHERE account_email = ?').run(accountEmail);
     for (const calendar of calendars) {
@@ -1541,6 +1559,7 @@ export function replaceCalendars(
         event.allDay ? 1 : 0,
         event.status,
         event.htmlLink,
+        event.meetingLink ?? null,
         event.organizer,
         JSON.stringify(event.attendees),
         event.responseStatus ?? null,
@@ -1588,6 +1607,7 @@ function calendarEventFromRow(row: Record<string, unknown>): SyncedCalendarEvent
     allDay: Boolean(row.all_day),
     status: String(row.status),
     htmlLink: row.html_link === null ? null : String(row.html_link),
+    meetingLink: row.meeting_link === null ? null : String(row.meeting_link),
     organizer: row.organizer === null ? null : String(row.organizer),
     attendees: JSON.parse(String(row.attendees_json)) as string[],
     responseStatus: row.response_status == null ? null : String(row.response_status),

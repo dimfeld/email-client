@@ -295,6 +295,7 @@
         #expect(try await !box.cache.searchOrganizer("proof").notes.contains(id))
 
         let invitation = try #require(box.state.library?.invitations?.first)
+        #expect(invitation.meetingLink == "https://meet.google.com/abc-defg-hij")
         let range = CalendarRange(.month, around: try #require(invitation.start))
         let events = try await box.calendarEvents(start: range.start, end: range.end)
         #expect(events.contains { $0.id == invitation.id })
@@ -305,6 +306,7 @@
         #expect(CalendarSchedule.layout(events: later, days: remote.days).flatMap(\.timed).count == 1)
         let response = try await box.changeInvitation(invitation, action: .respond(.tentative))
         #expect(response.responseStatus == "tentative")
+        #expect(response.meetingLink == invitation.meetingLink)
         #expect(box.state.library?.invitations?.isEmpty == true)
         #expect(box.state.library?.events.first?.responseStatus == "tentative")
         try await box.configure(limit: 100, workOffline: true)
