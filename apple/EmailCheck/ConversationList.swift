@@ -15,7 +15,7 @@ struct ConversationList: View {
     @State private var issue: String?
 
     private var folder: MailFolder { nav.folder ?? .inbox }
-    private var query: ListQuery { ListQuery(account: nav.account, folder: folder, search: nav.search) }
+    private var query: ListQuery { nav.listQuery }
     private var filtering: Bool { !query.search.isEmpty }
 
     private var moreMail: Bool {
@@ -28,16 +28,17 @@ struct ConversationList: View {
     private var results: [ThreadSummary] {
         if !filtering { return box.state.list(account: nav.account, folder: folder) }
         var seen = Set<ThreadID>()
-        return (remote + matches).filter { seen.insert($0).inserted }.compactMap { box.state.rows[$0] }
+        return (remote + matches).filter {
+            (nav.account == nil || $0.account == nav.account) && seen.insert($0).inserted
+        }.compactMap { box.state.rows[$0] }
     }
 
     var body: some View {
-        @Bindable var nav = nav
         let rows = results.filter {
             filtering || filter.includes($0) || (filter == .unread && $0.id == nav.selected)
         }
         MailSearch(focusedPane: focusedPane) { showingSuggestions in
-            List(selection: $nav.selected) {
+            List(selection: listSelection(rows)) {
                 if !filtering {
                     FilterBar(filter: $filter, folder: folder)
                         .listRowSeparator(.hidden)
@@ -64,25 +65,29 @@ struct ConversationList: View {
                     placeholder
                 }
                 ForEach(rows) { row in
-                    NavigationLink(value: row.id) {
-                        ConversationRow(row: row, showRecipient: folder == .sent && !filtering)
-                    }
+                    conversation(row)
                     .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 12))
                     .accessibilityIdentifier("thread." + row.id.key)
-                    .contextMenu { ConversationActions(row: row) }
+                    .contextMenu {
+                        if !nav.selection.active { ConversationActions(row: row) }
+                    }
                     .swipeActions(edge: .leading) {
-                        ChangeButton(action: row.unread ? .markRead : .markUnread, row: row).tint(
-                            .accentColor)
-                        ChangeButton(action: row.starred ? .unstar : .star, row: row).tint(.orange)
+                        if !nav.selection.active {
+                            ChangeButton(action: row.unread ? .markRead : .markUnread, row: row).tint(
+                                .accentColor)
+                            ChangeButton(action: row.starred ? .unstar : .star, row: row).tint(.orange)
+                        }
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        ChangeButton(action: .delete, row: row).tint(.red)
-                        if row.inbox {
-                            ChangeButton(action: .archive, row: row).tint(.blue)
-                        }
-                        if row.wakeDate != nil || row.inbox {
-                            ChangeButton(action: row.wakeDate == nil ? .snooze : .unsnooze, row: row).tint(
-                                .indigo)
+                        if !nav.selection.active {
+                            ChangeButton(action: .delete, row: row).tint(.red)
+                            if row.inbox {
+                                ChangeButton(action: .archive, row: row).tint(.blue)
+                            }
+                            if row.wakeDate != nil || row.inbox {
+                                ChangeButton(action: row.wakeDate == nil ? .snooze : .unsnooze, row: row)
+                                    .tint(.indigo)
+                            }
                         }
                     }
                 }
@@ -98,15 +103,21 @@ struct ConversationList: View {
             .focused(focusedPane, equals: .list)
             #if os(macOS)
                 .onDeleteCommand {
-                    guard focusedPane.wrappedValue != .search, nav.panel == nil, box.alert == nil,
-                        let id = nav.selected,
-                        let row = box.state.rows[id]
-                    else { return }
-                    nav.perform(.delete, on: row, in: box)
+                    guard focusedPane.wrappedValue != .search, nav.panel == nil, box.alert == nil else { return }
+                    if nav.selection.active {
+                        nav.performBulk(.delete, in: box)
+                    } else if let id = nav.selected, let row = box.state.rows[id] {
+                        nav.perform(.delete, on: row, in: box)
+                    }
                 }
+                .onExitCommand { nav.selection.clear() }
             #endif
-            .onChange(of: rows.map(\.id), initial: true) { _, ids in nav.order = ids }
+            .onChange(of: rows.map(\.id), initial: true) { _, ids in
+                nav.order = ids
+                nav.selection.prune(to: ids)
+            }
             .onChange(of: filter) {
+                nav.selection.clear()
                 if let id = nav.selected, let row = box.state.rows[id], !filter.includes(row) {
                     nav.selected = nil
                 }
@@ -117,7 +128,13 @@ struct ConversationList: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
         .refreshable { await box.refresh() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { SyncBar() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if nav.selection.active {
+                SelectionBar(rows: rows)
+            } else {
+                SyncBar()
+            }
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 #if os(iOS)
@@ -125,16 +142,24 @@ struct ConversationList: View {
                         AccountMenu().labelStyle(.iconOnly)
                     }
                 #endif
-                ChatButton()
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await box.refresh() } }
-                    .keyboardShortcut("r", modifiers: .command)
-                    .disabled(box.busy || box.state.info.workOffline)
-                #if os(macOS)
-                    Button("Compose", systemImage: "square.and.pencil") { nav.compose(in: box) }
-                        .keyboardShortcut("n", modifiers: .command)
-                        .disabled(box.state.info.accounts.isEmpty)
-                        .accessibilityIdentifier("compose")
-                #endif
+                if nav.selection.active {
+                    Button("Done") { nav.selection.clear() }
+                } else {
+                    Button("Select Conversations", systemImage: "checkmark.circle") {
+                        nav.selection.begin(at: nav.initialCursor)
+                        focusedPane.wrappedValue = .list
+                    }.disabled(rows.isEmpty).help("Select Conversations (X)")
+                    ChatButton()
+                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await box.refresh() } }
+                        .keyboardShortcut("r", modifiers: .command)
+                        .disabled(box.busy || box.state.info.workOffline)
+                    #if os(macOS)
+                        Button("Compose", systemImage: "square.and.pencil") { nav.compose(in: box) }
+                            .keyboardShortcut("n", modifiers: .command)
+                            .disabled(box.state.info.accounts.isEmpty)
+                            .accessibilityIdentifier("compose")
+                    #endif
+                }
             }
         }
         .onChange(of: folder) { filter = .all }
@@ -165,6 +190,62 @@ struct ConversationList: View {
             }
             if !Task.isCancelled { searching = false }
         }
+    }
+
+    #if os(macOS)
+        private func listSelection(_ rows: [ThreadSummary]) -> Binding<Set<ThreadID>> {
+            Binding {
+                if nav.selection.active { return nav.selection.ids }
+                return nav.selected.map { [$0] } ?? []
+            } set: { ids in
+                if nav.selection.active || ids.count > 1 {
+                    nav.selection.select(ids, from: rows)
+                } else {
+                    nav.selected = ids.first
+                }
+            }
+        }
+    #else
+        private func listSelection(_ rows: [ThreadSummary]) -> Binding<ThreadID?>? {
+            @Bindable var nav = nav
+            return nav.selection.active ? nil : $nav.selected
+        }
+    #endif
+
+    @ViewBuilder private func conversation(_ row: ThreadSummary) -> some View {
+        let content = ConversationRow(row: row, showRecipient: folder == .sent && !filtering)
+        let selected = nav.selection.contains(row.id)
+        let check = Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .font(.title3).foregroundStyle(selected ? Color.accentColor : .secondary)
+        let isCursor = nav.selection.active && nav.selection.cursor == row.id
+        #if os(macOS)
+            HStack {
+                if nav.selection.active {
+                    Button { nav.selection.toggle(row) } label: { check }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(selected ? "Deselect \(row.subject)" : "Select \(row.subject)")
+                }
+                content
+            }
+            .tag(row.id)
+            .overlay(alignment: .leading) {
+                if isCursor { Capsule().fill(.tint).frame(width: 3).offset(x: -8) }
+            }
+        #else
+            if nav.selection.active {
+                Button { nav.selection.toggle(row) } label: {
+                    HStack { check.accessibilityHidden(true); content }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .overlay(alignment: .leading) {
+                    if isCursor { Capsule().fill(.tint).frame(width: 3).offset(x: -8) }
+                }
+            } else {
+                NavigationLink(value: row.id) { content }
+            }
+        #endif
     }
 
     private func organizerSection(_ library: Library) -> some View {
@@ -279,6 +360,40 @@ struct ConversationList: View {
                 if query == original { issue = error.localizedDescription }
             }
         }
+    }
+}
+
+private struct SelectionBar: View {
+    let rows: [ThreadSummary]
+    @Environment(MailNavigation.self) private var nav
+    @Environment(Mailbox.self) private var box
+
+    var body: some View {
+        let all = nav.selection.count == rows.count
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 15) {
+                Button(all ? "Deselect All" : "Select All") {
+                    nav.selection.select(all ? [] : Set(rows.map(\.id)), from: rows)
+                }.disabled(rows.isEmpty)
+                Text("\(nav.selection.count) selected").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if nav.listQuery.view == "inbox" { action(.archive) }
+                action(.delete)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        .background(.bar)
+    }
+
+    private func action(_ action: MailAction) -> some View {
+        Button(role: action == .delete ? .destructive : nil) {
+            nav.performBulk(action, in: box)
+        } label: {
+            Label(action.title, systemImage: action.symbol).labelStyle(.iconOnly).mailTapTarget()
+        }
+        .disabled(nav.selection.count == 0)
+        .help(action.title)
     }
 }
 

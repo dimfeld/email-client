@@ -24,6 +24,7 @@ enum Destination: Hashable {
 
 enum Panel: Identifiable {
     case settings, drafts, changes
+    case importance(TodoSource)
     case chat(ChatContext?)
     case compose(OutgoingMail)
     case snooze(ThreadSummary)
@@ -33,6 +34,7 @@ enum Panel: Identifiable {
         case .settings: "settings"
         case .drafts: "drafts"
         case .changes: "changes"
+        case .importance(let source): "importance" + source.thread.storageKey + "/" + source.message
         case .chat: "chat"
         case .compose(let mail): mail.id.uuidString
         case .snooze(let row): "snooze" + row.id.storageKey
@@ -49,6 +51,7 @@ final class MailNavigation {
     var account: String? {
         didSet {
             guard account != oldValue else { return }
+            selection.clear()
             chat.reset(account: account)
             selected = nil
             search = ""
@@ -59,6 +62,7 @@ final class MailNavigation {
     var destination: Destination? = .mail(.inbox) {
         didSet {
             guard destination != oldValue else { return }
+            selection.clear()
             keepReaderFocus = false
             if let folder, folder != lastFolder {
                 selected = nil
@@ -98,6 +102,7 @@ final class MailNavigation {
     }
 
     func open(_ source: TodoSource) {
+        selection.clear()
         if account != nil { account = source.account }
         destination = .mail(.all)
         search = ""
@@ -120,8 +125,31 @@ final class MailNavigation {
         return order[index + step]
     }
     var panel: Panel?
-    var undoableChange: PendingChange?
-    var search = ""
+    var undoableChange: ChangeGroup?
+    var search = "" {
+        didSet { if search != oldValue { selection.clear() } }
+    }
+    var selection = MailSelection()
+
+    var listQuery: ListQuery {
+        ListQuery(account: account, folder: folder ?? .inbox, search: search)
+    }
+
+    var initialCursor: ThreadID? {
+        if let selected, order.contains(selected) { return selected }
+        return order.first
+    }
+
+    func performBulk(_ action: MailAction, in box: Mailbox) {
+        guard folder != nil, selection.active else { return }
+        let targets = selection.targets(action, query: listQuery, visible: order)
+        guard !targets.isEmpty else { return }
+        if targets.contains(where: { $0.thread == selected }) { selected = nil }
+        selection.clear()
+        Task {
+            if let group = await box.undoableChanges(action, targets: targets) { undoableChange = group }
+        }
+    }
 
     func compose(in box: Mailbox) {
         let available = box.state.info.accounts
@@ -141,7 +169,7 @@ final class MailNavigation {
             if wasSelected { selected = destination }
             Task {
                 if let item = await box.undoableChange(action, thread: row.id) {
-                    undoableChange = item
+                    undoableChange = ChangeGroup([item])
                 } else if wasSelected && selected == destination {
                     selected = row.id
                 }
@@ -221,7 +249,8 @@ struct MailWindow: View {
                     ConversationList(focusedPane: $focusedPane)
                         #if os(iOS)
                             .onKeyPress(.rightArrow) {
-                                guard focusedPane == .list, navigation.selected != nil else {
+                                guard focusedPane == .list, !navigation.selection.active,
+                                    navigation.selected != nil else {
                                     return .ignored
                                 }
                                 focusedPane = .detail
@@ -232,12 +261,19 @@ struct MailWindow: View {
                             navigation.keepReaderFocus = id != nil && focusedPane == .detail
                             if let id { reader.scrollTo(id) }
                         }
+                        .onChange(of: navigation.selection.cursor) { _, id in
+                            if let id { reader.scrollTo(id) }
+                        }
                 }
                 .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
             }
         } detail: {
             if let kind = navigation.organizer {
                 OrganizerDetail(kind: kind, compact: compact)
+            } else if navigation.selection.active {
+                ContentUnavailableView(
+                    "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
+                    description: Text("Choose an action in the conversation list."))
             } else if let id = navigation.selected, let row = box.state.rows[id] {
                 Reader(row: row, focusedPane: $focusedPane).id(id)
             } else {
@@ -281,7 +317,28 @@ struct MailWindow: View {
                 box.alert == nil
             else { return .ignored }
             // The Mac Delete key sends character 127, which is not KeyEquivalent.delete.
-            if press.key == .delete || press.key == "\u{7F}" || press.key == .deleteForward {
+            let deleting = press.key == .delete || press.key == "\u{7F}" || press.key == .deleteForward
+            if press.characters == "x" {
+                guard let id = navigation.selection.cursor ?? navigation.initialCursor,
+                    let row = box.state.rows[id] else { return .ignored }
+                navigation.selection.toggle(row)
+                focusedPane = .list
+                return .handled
+            }
+            if navigation.selection.active {
+                if press.key == .escape { navigation.selection.clear() }
+                else if deleting { navigation.performBulk(.delete, in: box) }
+                else {
+                    switch press.characters {
+                    case "e": navigation.performBulk(.archive, in: box)
+                    case "j": navigation.selection.move(1, in: navigation.order)
+                    case "k": navigation.selection.move(-1, in: navigation.order)
+                    default: return .ignored
+                    }
+                }
+                return .handled
+            }
+            if deleting {
                 return shortcutAction(.delete)
             }
             switch press.characters {
@@ -321,8 +378,8 @@ struct MailWindow: View {
             }
         }
         .task(id: navigation.undoableChange?.id) {
-            guard let item = navigation.undoableChange, let deadline = item.notBefore else { return }
-            do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+            guard let item = navigation.undoableChange else { return }
+            do { try await Task.sleep(for: .seconds(max(0, item.deadline.timeIntervalSinceNow))) } catch { return }
             if navigation.undoableChange?.id == item.id { navigation.undoableChange = nil }
         }
         .onChange(of: box.state.info.accounts.map(\.email)) { _, emails in
@@ -336,6 +393,15 @@ struct MailWindow: View {
                 switch panel {
                 case .settings: ServerSettings()
                 case .changes: PendingChangesView()
+                case .importance(let source):
+                    NavigationStack {
+                        ImportanceRulesView(account: source.account, source: source)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { nav.panel = nil }
+                                }
+                            }
+                    }.panelSize()
                 case .chat(let context): ChatPanel(initial: context, chat: navigation.chat)
                 case .drafts: DraftsView()
                 case .compose(let mail): ComposerView(mail: mail)
@@ -391,14 +457,21 @@ struct MailWindow: View {
 }
 
 private struct ChangeToast: View {
-    let item: PendingChange
+    let item: ChangeGroup
     @Environment(Mailbox.self) private var box
     @Environment(MailNavigation.self) private var nav
     @State private var undoing = false
 
     var body: some View {
         HStack {
-            Text(item.change.action == .delete ? "Moved to Trash" : "Archived")
+            let action = item.action == .delete ? "Moved to Trash" : "Archived"
+            if item.count < item.requested {
+                Text("\(action) · \(item.count) of \(item.requested) conversations")
+            } else if item.count > 1 {
+                Text("\(action) · \(item.count) conversations")
+            } else {
+                Text(action)
+            }
             Spacer(minLength: 16)
             Button("Undo") {
                 undoing = true

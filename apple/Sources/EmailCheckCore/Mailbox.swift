@@ -402,9 +402,27 @@ final class Mailbox {
         }
     }
 
-    func undoChange(_ item: PendingChange) async -> Bool {
+    func undoableChanges(_ action: MailAction, targets: [SelectedMessages]) async -> ChangeGroup? {
+        guard !targets.isEmpty else { return nil }
         do {
-            let undone = try await cache.undoChange(item.id)
+            let items = try await cache.enqueueBulk(
+                action, targets: targets, notBefore: Date().addingTimeInterval(8))
+            await reload()
+            guard let group = ChangeGroup(items, requested: targets.count) else {
+                alert = "The selected messages are no longer available for this action."
+                return nil
+            }
+            scheduleRefresh()
+            return group
+        } catch {
+            alert = error.localizedDescription
+            return nil
+        }
+    }
+
+    func undoChange(_ group: ChangeGroup) async -> Bool {
+        do {
+            let undone = try await cache.undoChanges(group.ids)
             await reload()
             if !undone { alert = "The undo period has ended." }
             return undone

@@ -59,7 +59,7 @@ function threadLookup(db: DatabaseSync, accounts: { email: string }[]) {
       wakeAt,
       latest: Number(row.latest_email_id),
       snoozed: row.email_ids_json,
-      version: 'html1/' + addressVersion + '/' + row.native_revision + '/' + (wakeAt ?? ''),
+      version: 'mail2/' + addressVersion + '/' + row.native_revision + '/' + (wakeAt ?? ''),
     };
   };
 }
@@ -171,6 +171,12 @@ function nativeMessage(email: StoredEmail, accounts: { email: string }[]) {
     ),
     category: email.category,
     importance: email.importance,
+    categoryConfidence: email.categoryConfidence,
+    importanceConfidence: email.importanceConfidence,
+    hasActionItem: email.hasActionItem,
+    actionItemProbability: email.actionItemProbability,
+    hasReminder: email.hasReminder,
+    reminderProbability: email.reminderProbability,
     classificationFailed: Boolean(email.classificationError),
     actionItems: email.actionItems,
     reminders: email.reminders,

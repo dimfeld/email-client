@@ -124,6 +124,15 @@ struct ServerSettings: View {
                         }
                     }
                 }
+                Section("Importance Rules") {
+                    ForEach(box.state.info.accounts) { account in
+                        NavigationLink {
+                            ImportanceRulesView(account: account.email)
+                        } label: {
+                            Label(account.email, systemImage: "exclamationmark.circle")
+                        }
+                    }
+                }
                 Section("Server") {
                     Text(session.address).textSelection(.enabled)
                     ForEach(box.state.info.accounts) { account in

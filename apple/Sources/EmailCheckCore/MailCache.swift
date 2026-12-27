@@ -100,7 +100,23 @@ actor MailCache {
         let rows = try db.query("SELECT summary FROM threads WHERE summary IS NOT NULL") {
             try $0.decode(ThreadSummary.self)
         }
-        for row in rows { state.rows[row.id] = row }
+        // Upgrade summaries saved before bulk selection, including when offline.
+        try db.transaction {
+            for row in rows {
+                if row.targets != nil {
+                    state.rows[row.id] = row
+                    continue
+                }
+                let key = Database.Value.text(row.id.storageKey)
+                let raw = try db.query("SELECT content FROM threads WHERE key = ?", [key]) {
+                    try $0.decode(MailThread.self)
+                }.first
+                if let summary = raw?.applying(state.pending).summary {
+                    state.rows[row.id] = summary
+                    try db.run("UPDATE threads SET summary = ? WHERE key = ?", [try .encode(summary), key])
+                }
+            }
+        }
         let files = try db.query("SELECT request, length(content) FROM files") {
             (try $0.decode(FileRequest.self), $0.number(1))
         }
@@ -181,22 +197,26 @@ actor MailCache {
         guard !raw.messages.isEmpty, Set(raw.messages.map(\.id)).count == raw.messages.count else {
             throw MailError.invalidResponse
         }
-        let visible = raw.applying(next.pending)
-        let summary = visible.summary
         let key = Database.Value.text(raw.id.storageKey)
         try db.run(
             """
             INSERT INTO threads(key, version, content) VALUES (?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET version = excluded.version, content = excluded.content
             """, [key, .text(raw.version), try .encode(raw)])
+        try project(raw.applying(next.pending), in: &next)
+        try reconcileFiles(of: raw.id, keeping: raw.messages, in: &next)
+    }
+
+    private func project(_ visible: MailThread, in next: inout CachedMail) throws {
+        let summary = visible.summary
+        let key = Database.Value.text(visible.id.storageKey)
         if let summary {
             try db.run("UPDATE threads SET summary = ? WHERE key = ?", [try .encode(summary), key])
         } else {
             try db.run("UPDATE threads SET summary = NULL WHERE key = ?", [key])
         }
-        next.rows[raw.id] = summary
+        next.rows[visible.id] = summary
         try MailIndex.replace(visible, in: db)
-        try reconcileFiles(of: raw.id, keeping: raw.messages, in: &next)
     }
 
     // Save each page before requesting the next one. Missing rows were deleted on
@@ -291,12 +311,54 @@ actor MailCache {
         return item
     }
 
-    func undoChange(_ id: UUID) throws -> Bool {
-        guard let item = state.pending.first(where: { $0.id == id }),
-            [.delete, .archive].contains(item.change.action),
-            let deadline = item.notBefore, Date() < deadline
-        else { return false }
-        try discardChange(item.change)
+    // Commit the entire selection once. Each thread retains an independent
+    // request ID so a rejection does not require replaying other threads.
+    func enqueueBulk(_ action: MailAction, targets: [SelectedMessages], notBefore: Date) throws
+        -> [PendingChange]
+    {
+        guard action == .delete || action == .archive else { return [] }
+        var seen = Set<ThreadID>()
+        var changes: [PendingChange] = []
+        try update { next in
+            for target in targets where seen.insert(target.thread).inserted {
+                guard let raw = try original(target.thread) else { continue }
+                let visible = raw.applying(state.pending)
+                var selected = visible
+                selected.messages.removeAll { !target.messages.contains($0.id) }
+                guard let item = selected.change(action) else { continue }
+                // The native endpoint accepts at most 1,000 messages per request.
+                let ids = item.change.messages
+                let start = changes.count
+                for offset in stride(from: 0, to: ids.count, by: 1000) {
+                    let change = MailChange(id: UUID(), thread: target.thread,
+                        messages: Array(ids[offset..<min(offset + 1000, ids.count)]),
+                        action: action, wakeAt: nil)
+                    changes.append(PendingChange(change: change, subject: item.subject, notBefore: notBefore))
+                }
+                try project(visible.applying(Array(changes[start...])), in: &next)
+            }
+            next.pending.append(contentsOf: changes)
+            try db.save(next.pending, for: "pending")
+        }
+        return changes
+    }
+
+    func undoChange(_ id: UUID) throws -> Bool { try undoChanges([id]) }
+
+    func undoChanges(_ ids: Set<UUID>) throws -> Bool {
+        let items = state.pending.filter { ids.contains($0.id) }
+        let now = Date()
+        guard !ids.isEmpty, items.count == ids.count,
+            items.allSatisfy({
+                [.delete, .archive].contains($0.change.action) && ($0.notBefore ?? .distantPast) > now
+            }) else { return false }
+        try update { next in
+            next.pending.removeAll { ids.contains($0.id) }
+            try db.save(next.pending, for: "pending")
+            for thread in Set(items.map(\.change.thread)) {
+                if let raw = try original(thread) { try project(raw.applying(next.pending), in: &next) }
+            }
+        }
         return true
     }
 

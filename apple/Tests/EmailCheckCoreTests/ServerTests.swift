@@ -45,6 +45,7 @@
         let thread = try #require(try await cache.thread(cover.id))
         let latest = try #require(thread.messages.last)
         #expect(latest.actionItems.count == 1)
+        try await checkImportance(box, thread: thread, latest: latest)
         // A second client changes a star while the first has no poll timer.
         let scene = UUID()
         let lastSync = box.state.info.lastSync
@@ -108,6 +109,28 @@
         #expect(offline.offline)
         #expect(try await offline.attachment(attachment, message: latest.id, in: thread.id) == bytes)
         #expect(try await offline.cache.search("woodcut", account: nil).first?.id == cover.id)
+    }
+
+    @MainActor
+    private func checkImportance(_ box: Mailbox, thread: MailThread, latest: Message) async throws {
+        #expect(latest.categoryConfidence == 1)
+        #expect(latest.importanceConfidence == 1)
+        #expect(latest.hasActionItem == true && latest.actionItemProbability == 1)
+        #expect(latest.hasReminder == false && latest.reminderProbability == 0)
+        let account = thread.id.account
+        let source = TodoSource(account: account, key: thread.id.key, message: latest.id)
+        let initial = try await box.importance(.list, account: account, source: source)
+        let suggestions = try #require(initial.suggestions)
+        #expect(initial.rules.isEmpty && suggestions.initialKind == .sender)
+        let domain = ImportanceRule(kind: .domain, pattern: suggestions.pattern(for: .domain), importance: .useful)
+        let result = try await box.importance(.save, account: account, source: source, rule: domain)
+        let saved = try #require(result.rules.first)
+        #expect(saved.id == result.matched && saved.importance == .useful)
+        #expect(try await box.importance(.list, account: account).rules.count == 1)
+        #expect(try await box.importance(.remove, account: account, rule: saved).rules.isEmpty)
+        await #expect(throws: MailError.missingThread) {
+            try await box.importance(.save, account: secondary, source: source, rule: domain)
+        }
     }
 
     @MainActor

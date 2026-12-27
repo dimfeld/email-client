@@ -86,6 +86,7 @@ protocol MailService: Sendable, DraftService {
     func threads(_ ids: [ThreadID]) async throws -> [MailThread]
     func list(_ query: ListQuery) async throws -> MailPage
     func searchDomains(account: String?) async throws -> [String]
+    func importance(_ request: ImportanceRequest) async throws -> ImportanceRules
     func library() async throws -> Library
     func editOrganizer(_ request: OrganizerRequest) async throws -> OrganizerResult
     func events(start: String, end: String) async throws -> [CalendarEntry]

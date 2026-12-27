@@ -49,6 +49,8 @@ To rotate the token, change it on the server and restart the server. In each app
 - Search runs on the device first. Try `"field guide"`, `from:example.org`, `to:alex@example.org`, `in:starred` or `after:2026-01-01 before:2026-02-01`. Dates use UTC. **Search All Mail on Server** searches the server's local mail when more mail is available.
 - Type part of a name, email address or domain in **Search mail**. Select a suggestion to complete a `from:` filter. For recipients, type `to:` first. For example, `in:starred to:ma` keeps the starred filter. Use the arrow keys and Return to choose a suggestion. Escape closes the list. Offline suggestions use contacts and mail saved on this device.
 - The reader shows text and links. You can expand earlier messages and quoted text.
+- Expand the category on a received message to see classification confidence and the probabilities for action items and reminders. Older messages can have fewer results. A pending classification has no results yet.
+- Select **Importance Rules** in a message menu to start a rule with the sender, domain or subject. The app shows which rule matches the message. Use **Settings → Importance Rules** to manage rules by account. The server applies these rules to new messages. Changes need a connection.
 - While the app is active, server changes start a sync. The app also checks for changes each minute and when you return to the app or reconnect. **Work Offline** stops the live connection and new sync requests. This setting stays on across launches. Turn it off to resume. You can also pull to refresh or select **Sync Now**.
 
 With a hardware keyboard, use these shortcuts in the mail view. Text fields keep their usual keys.
@@ -59,6 +61,8 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 | Command-F                   | Search mail                                    |
 | R / A / F                   | Reply / reply all / forward the latest message |
 | J / K                       | Select the next / previous conversation        |
+| X                           | Select or deselect the current conversation    |
+| Escape                      | End selection mode                             |
 | Right / Left Arrow          | Move focus to the message / list               |
 | Up / Down Arrow             | Scroll the message when it has focus (Mac)     |
 | Page Up / Page Down         | Scroll the message by one page (Mac)           |
@@ -94,6 +98,10 @@ Select **To-dos**, **Notes**, **Calendar** or **Contacts** in the sidebar. On iP
 You can search and read saved items offline. The calendar cache starts 14 days before the server's UTC date and includes the next 60 days. Other dates, edits and invitation responses need a connection. Edits save automatically. Check for **Saved** before you close the app. If a save fails, use **Retry**. If another editor changed the same note, you can save your changes as a copy or load the latest version.
 
 ## Changes and delivery
+
+Select **Select Conversations** and choose rows, or use **Select All** for the visible list. On Mac, you can also use Command-click or Shift-click. Use J and K to move between rows without opening them. Select **Done** to clear the selection.
+
+Select **Archive** in an inbox view or **Move to Trash** in any view. Archive applies only to messages that were in the inbox when you selected the conversation. New replies stay separate. One **Undo** cancels the group. If a conversation needs review, the other changes can still sync.
 
 Read status, stars, archive, move to inbox, snooze, cancel snooze and move to Trash work on saved conversations. After you archive or move a conversation to Trash, select **Undo** within eight seconds to restore it. The app waits for this period to end before it sends the change. The app records the affected message IDs. A reply that arrives later stays separate from the pending change. A snooze that expires before it reaches the server has no effect.
 
@@ -133,6 +141,7 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 | `threads`                    | Return up to 25 changed conversations in one request.                   |
 | `list`                       | Page through a mailbox or search server mail.                           |
 | `domains`                    | Return mail domains for search suggestions in the selected account.     |
+| `importance`                 | List, match, save and remove importance rules for one account.          |
 | `library`                    | Return the current organizer data.                                      |
 | `organizer`                  | Change notes, to-dos, their order or shared categories.                 |
 | `events`                     | Get calendar events for a date range of up to 42 days.                  |

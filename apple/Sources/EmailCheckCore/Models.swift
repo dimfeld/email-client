@@ -83,6 +83,12 @@ struct Message: Codable, Identifiable, Sendable {
     var labels: Set<String>
     var category: String?
     var importance: String?
+    var categoryConfidence: Double?
+    var importanceConfidence: Double?
+    var hasActionItem: Bool?
+    var actionItemProbability: Double?
+    var hasReminder: Bool?
+    var reminderProbability: Double?
     var classificationFailed = false
     var actionItems: [ExtractedItem] = []
     var reminders: [ExtractedItem] = []
@@ -120,7 +126,7 @@ struct MailThread: Codable, Identifiable, Sendable {
             category: classified?.category, categories: Set(received.compactMap(\.category)),
             levels: Set(received.compactMap(\.importance)),
             needsClassification: received.contains { $0.category == nil && $0.labels.contains("INBOX") },
-            wakeDate: wakeAt.map(Date.init(milliseconds:))
+            wakeDate: wakeAt.map(Date.init(milliseconds:)), targets: MessageTargets(messages)
         )
     }
 }
@@ -142,6 +148,7 @@ struct ThreadSummary: Identifiable, Codable, Sendable {
     let levels: Set<String>
     let needsClassification: Bool
     let wakeDate: Date?
+    let targets: MessageTargets?
 
     var inbox: Bool { labels.contains("INBOX") }
     var unread: Bool { labels.contains("UNREAD") }

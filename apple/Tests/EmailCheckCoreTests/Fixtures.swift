@@ -116,6 +116,11 @@ actor FixtureService: MailService {
         return ["example.org", "news.example.org"]
     }
 
+    func importance(_ request: ImportanceRequest) throws -> ImportanceRules {
+        try check()
+        throw MailError.invalidResponse
+    }
+
     func library() throws -> Library {
         try check()
         libraryCalls += 1

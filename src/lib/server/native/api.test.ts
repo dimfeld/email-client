@@ -111,6 +111,7 @@ it('disables the API by default, authenticates before reading mail and binds ope
     'attachment',
     'list',
     'domains',
+    'importance',
     'change',
     'submit',
     'drafts',
@@ -218,6 +219,60 @@ it('keeps a window per folder and account and returns only safe, complete messag
   expect(JSON.stringify(threads)).not.toContain('hidden');
 });
 
+it('scopes importance rules to one account and uses web suggestions, matching and validation', async () => {
+  const scope = { account, source: { key: id.key, message: original.id } };
+  const rule = { kind: 'domain', pattern: ' @EXAMPLE.COM ', importance: 'other' };
+  const save = { action: 'save', ...scope, rule };
+  const initial = await (await api('importance', { action: 'list', ...scope })).json();
+  expect(initial).toEqual({
+    account,
+    rules: [],
+    matched: null,
+    suggestions: {
+      sender: 'a@example.com',
+      domain: 'example.com',
+      subject: original.subject,
+      importance: 'important',
+    },
+  });
+  for (const invalid of [
+    { kind: 'subject', pattern: '[' },
+    { kind: 'sender', pattern: 'no address' },
+    { pattern: 'invalid' },
+    { importance: 'none' },
+    { kind: 'bad' },
+  ]) {
+    expect((await api('importance', { ...save, rule: { ...rule, ...invalid } })).status).toBe(400);
+  }
+  expect((await api('importance', { ...save, account: 'missing' })).status).toBe(404);
+  expect(
+    (await api('importance', { ...save, source: { ...scope.source, key: 't:wrong' } })).status
+  ).toBe(404);
+  const domain = await (await api('importance', save)).json();
+  expect(domain.rules).toEqual([{ ...rule, id: domain.matched, pattern: 'example.com' }]);
+  const sender = { kind: 'sender', pattern: 'A@example.com', importance: 'useful' };
+  const result = await (await api('importance', { ...save, rule: sender })).json();
+  expect(result.rules[1]).toEqual({ ...sender, id: result.matched, pattern: 'a@example.com' });
+  expect(result.matched).not.toBe(domain.matched);
+  const remove = { action: 'remove', account, rule: result.rules[1] };
+  expect((await api('importance', { ...remove, account: second })).status).toBe(409);
+  expect(await (await api('importance', { action: 'list', account: second })).json()).toEqual({
+    account: second,
+    rules: [],
+  });
+  const updated = await (
+    await api('importance', { ...save, rule: { ...sender, importance: 'important' } })
+  ).json();
+  expect(updated.rules).toHaveLength(2);
+  expect((await api('importance', remove)).status).toBe(409);
+  expect(
+    await (await api('importance', { ...remove, ...scope, rule: updated.rules[1] })).json()
+  ).toEqual(domain);
+  markDeleted(db, account, [original.id]);
+  expect((await api('importance', save)).status).toBe(404);
+  expect(calls).toHaveLength(0);
+});
+
 it('invalidates exactly the affected thread when a body, member, classification, snooze or attachment changes', () => {
   const version = () =>
     mailManifest(db, 5, []).threads.find((item) => item.id.account === account)!.version;
@@ -225,13 +280,20 @@ it('invalidates exactly the affected thread when a body, member, classification,
   upsertEmails(db, account, [{ ...original, bodyHtml: '<p>Edited</p>' }]);
   const edited = version();
   expect(edited).not.toBe(before);
+  expect(readThreads(db, [id])[0].messages[0]).toMatchObject({
+    categoryConfidence: null,
+    hasActionItem: null,
+    actionItemProbability: null,
+    hasReminder: null,
+    reminderProbability: null,
+  });
   saveClassification(db, account, original.id, {
     category: 'action',
     importance: 'important',
     hasActionItem: false,
     actionItemProbability: 0,
-    hasReminder: false,
-    reminderProbability: 0,
+    hasReminder: true,
+    reminderProbability: 0.76,
     model: 'test',
     categoryConfidence: 1,
     importanceConfidence: null,
@@ -240,6 +302,14 @@ it('invalidates exactly the affected thread when a body, member, classification,
   });
   const classified = version();
   expect(classified).not.toBe(edited);
+  expect(readThreads(db, [id])[0].messages[0]).toMatchObject({
+    categoryConfidence: 1,
+    importanceConfidence: null,
+    hasActionItem: false,
+    actionItemProbability: 0,
+    hasReminder: true,
+    reminderProbability: 0.76,
+  });
   const messageId = getEmailRowId(db, account, original.id)!;
   db.prepare(
     `INSERT INTO email_attachments(email_id, part_id, filename, mime_type,created_at) VALUES (?, '1','file.pdf','application/pdf','today')`

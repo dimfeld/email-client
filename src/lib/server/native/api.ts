@@ -28,6 +28,7 @@ import {
   undoSubmission,
 } from './actions';
 import { draftsInput, nativeDrafts } from './drafts';
+import { importanceInput, importanceRules } from './importance';
 import { mailManifest, mailPage, readEvents, readLibrary, readThreads, snapshot } from './mail';
 import {
   changeInvitation,
@@ -125,6 +126,8 @@ export async function handleNativeRequest(
       }
       case 'list':
         return json(snapshot(db, () => mailPage(db, pageInput.parse(data))));
+      case 'importance':
+        return json(importanceRules(db, importanceInput.parse(data)));
       case 'domains': {
         // The client already has the contacts. It completes the query on the device.
         const { account } = accountInput.parse(data);

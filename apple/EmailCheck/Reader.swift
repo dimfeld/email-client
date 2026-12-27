@@ -301,7 +301,7 @@ private struct MessageView: View {
     let message: Message
     @State private var expanded: Bool
     @State private var showAddresses = false
-    @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
 
     init(id: ThreadID, message: Message, expanded: Bool) {
         self.id = id
@@ -340,8 +340,13 @@ private struct MessageView: View {
                     ReplyButton(id: id, message: message, mode: .reply)
                     ReplyButton(id: id, message: message, mode: .replyAll)
                     ReplyButton(id: id, message: message, mode: .forward)
-                    ChatButton(context: .email(
-                        TodoSource(account: id.account, key: id.key, message: message.id), title: message.subject))
+                    let source = TodoSource(account: id.account, key: id.key, message: message.id)
+                    ChatButton(context: .email(source, title: message.subject))
+                    if !message.isSent {
+                        Button("Importance Rules", systemImage: "exclamationmark.circle") {
+                            nav.panel = .importance(source)
+                        }
+                    }
                 } label: {
                     Label("Message Actions", systemImage: "ellipsis").mailTapTarget()
                 }
@@ -359,23 +364,7 @@ private struct MessageView: View {
                     .textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
                 }
                 if !message.isSent {
-                    let category = box.state.info.categories.first { $0.id == message.category }
-                    HStack {
-                        if let level = message.importance {
-                            Label(
-                                level.capitalized,
-                                systemImage: level == "important"
-                                    ? "exclamationmark.circle.fill" : "circle.fill"
-                            )
-                            .foregroundStyle(level == "important" ? Color.accentColor : Color.secondary)
-                        }
-                        Text(
-                            category?.name
-                                ?? (message.classificationFailed
-                                    ? "Classification failed" : "Needs classification")
-                        )
-                        .foregroundStyle(.secondary)
-                    }.font(.caption.weight(.medium))
+                    ClassificationDetails(message: message)
                 }
                 if !message.actionItems.isEmpty || !message.reminders.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
