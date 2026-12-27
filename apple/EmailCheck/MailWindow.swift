@@ -243,22 +243,22 @@ struct MailWindow: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        #if os(iOS)
-            .task(id: ApplePush.shared.destination) {
-                guard let destination = ApplePush.shared.destination else { return }
-                defer {
-                    if ApplePush.shared.destination == destination { ApplePush.shared.destination = nil }
-                }
-                guard destination.serverId == box.state.info.serverId else { return }
-                do {
-                    try await box.openSource(destination.source)
-                    try Task.checkCancellation()
-                    navigation.open(destination.source)
-                } catch is CancellationError {
-                } catch {
-                    box.alert = error.localizedDescription
-                }
+        .task(id: ApplePush.shared.destination) {
+            guard let destination = ApplePush.shared.destination else { return }
+            defer {
+                if ApplePush.shared.destination == destination { ApplePush.shared.destination = nil }
             }
+            guard destination.serverId == box.state.info.serverId else { return }
+            do {
+                try await box.openSource(destination.source)
+                try Task.checkCancellation()
+                navigation.open(destination.source)
+            } catch is CancellationError {
+            } catch {
+                box.alert = error.localizedDescription
+            }
+        }
+        #if os(iOS)
             .onGeometryChange(for: Bool.self) {
                 $0.size.width < 1020
             } action: {

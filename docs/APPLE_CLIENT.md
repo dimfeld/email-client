@@ -126,11 +126,11 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 
 The client commits each page to SQLite. It prunes older mail after a full sync. If a request fails, the next sync can continue from the pages already on disk. The server records request IDs for changes and sends so the client can retry a lost response without repeating a completed action.
 
-## iPhone mail notifications
+## Mail notifications
 
-1. Enable Push Notifications for the app identifier in your Apple Developer account. In Xcode, use automatic signing with that team.
-2. Create an APNs key for the development environment. Set the `APNS_*` variables from [.env.example](../.env.example) on the server. Keep the key file private. Use the app's bundle identifier as the topic.
-3. Restart the updated server. Run the updated app on your iPhone from Xcode. Open **Settings** and turn on **New Mail Notifications**.
-4. Put the iPhone app in the background. In the web app, open **Settings → Notifications** and select **Send Test Notification**. For a test that opens a conversation when you tap the alert, send a new unread message that Jev will mark Important or Useful.
+1. Enable Push Notifications for the app identifier in your Apple Developer account. In Xcode, use automatic signing with that team. Check that the provisioning profile for each platform includes Push Notifications.
+2. Create an APNs key for the development environment. Set the `APNS_*` variables from [.env.example](../.env.example) on the server. Keep the key file private. Use the app's bundle identifier as the topic. The Mac, iPhone and iPad builds use the same topic. Match the server's APNs environment to the apps' signed entitlements.
+3. Restart the updated server. Run the updated app on your Mac, iPhone or iPad from Xcode. Open **Settings** and turn on **New Mail Notifications**.
+4. Switch to another app. In the web app, open **Settings → Notifications** and select **Send Test Notification**. For a test that opens a conversation when you select the alert, send a new unread message that Jev will mark Important or Useful.
 
-The server groups incoming messages after 15 seconds without a new message. The alert shows the latest sender, subject, and preview. It also shows how many other messages arrived in that group. Apple receives these details in the push payload. Use iPhone notification settings to control when previews appear on screen.
+The server groups incoming messages after 15 seconds without a new message. The alert shows the latest sender, subject, and preview. It also shows how many other messages arrived in that group. Apple receives these details in the push payload. Use your system notification settings to control when previews appear on screen.

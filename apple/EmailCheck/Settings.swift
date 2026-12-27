@@ -46,20 +46,18 @@ struct ServerSettings: View {
     var body: some View {
         NavigationStack {
             Form {
-                #if os(iOS)
-                    Section {
-                        Toggle("New Mail Notifications", isOn: Binding(
-                            get: { ApplePush.shared.enabled },
-                            set: { value in Task { await ApplePush.shared.setEnabled(value) } }
-                        ))
-                        .disabled(ApplePush.shared.busy)
-                        if let issue = ApplePush.shared.issue {
-                            Text(issue).foregroundStyle(.secondary)
-                        }
-                    } footer: {
-                        Text("Shows the sender, subject and preview of important or useful mail. Apple’s push service receives these details.")
+                Section {
+                    Toggle("New Mail Notifications", isOn: Binding(
+                        get: { ApplePush.shared.enabled },
+                        set: { value in Task { await ApplePush.shared.setEnabled(value) } }
+                    ))
+                    .disabled(ApplePush.shared.busy)
+                    if let issue = ApplePush.shared.issue {
+                        Text(issue).foregroundStyle(.secondary)
                     }
-                #endif
+                } footer: {
+                    Text("Shows the sender, subject and preview of important or useful mail. Apple’s push service receives these details.")
+                }
                 Section("Sync") {
                     Toggle(
                         "Work Offline",

@@ -2,7 +2,9 @@ import SwiftUI
 
 @main
 struct EmailCheckApp: App {
-    #if os(iOS)
+    #if os(macOS)
+        @NSApplicationDelegateAdaptor(ApplePushDelegate.self) private var pushDelegate
+    #else
         @UIApplicationDelegateAdaptor(ApplePushDelegate.self) private var pushDelegate
     #endif
     @State private var session = AppSession()

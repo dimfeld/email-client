@@ -78,7 +78,7 @@ export function sendAppleTest(db: DatabaseSync) {
         alert: {
           title: 'Email Check',
           subtitle: 'Test notification',
-          body: 'Your server can send iPhone notifications. This is a sample preview.',
+          body: 'Your server can send notifications to this device. This is a sample preview.',
         },
         sound: 'default',
       },

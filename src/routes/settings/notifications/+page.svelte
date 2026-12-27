@@ -84,8 +84,11 @@
   </div>
   <div class="sync-card">
     <div>
-      <strong>iPhone app</strong>
-      <p>Send a sample alert to all registered iPhones. Put the app in the background first.</p>
+      <strong>Apple app</strong>
+      <p>
+        Send a sample alert to all registered Macs, iPhones and iPads. Put the app in the background
+        first.
+      </p>
       {#if form?.testMessage}<p role="status">{form.testMessage}</p>{/if}
       {#if form?.testError}<p role="alert" class="error-text">{form.testError}</p>{/if}
     </div>

@@ -17,7 +17,7 @@ export const actions: Actions = {
         return fail(503, { testError: 'Set the APNs environment variables on the server first.' });
       }
       if (!result.statuses.length) {
-        return fail(409, { testError: 'Turn on New Mail Notifications in the iPhone app first.' });
+        return fail(409, { testError: 'Turn on New Mail Notifications in the Apple app first.' });
       }
       const accepted = result.statuses.filter((status) => status === 200).length;
       const detail = [...new Set(result.statuses.filter((status) => status !== 200))]
