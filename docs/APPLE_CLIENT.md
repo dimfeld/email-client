@@ -198,4 +198,4 @@ For a single message with an authenticated sender, the notification service can 
 
 ### Sign the extensions
 
-Register the app and both extension identifiers with your Apple developer team. Assign App Group `group.com.dimfeld.EmailCheck` to `com.dimfeld.EmailCheck` and `com.dimfeld.EmailCheck.Share`. Turn on Communication Notifications for the main app and `com.dimfeld.EmailCheck.NotificationService`. Use provisioning profiles that include the configured capabilities.
+Register the app and both extension identifiers with your Apple developer team. Assign App Group `group.com.dimfeld.EmailCheck` to `com.dimfeld.EmailCheck` and `com.dimfeld.EmailCheck.Share`. Turn on Communication Notifications for the main app only. The notification extension does not need it. Use provisioning profiles that include the configured capabilities.
