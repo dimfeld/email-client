@@ -118,21 +118,30 @@ struct OrganizerSearch: View {
         HStack(spacing: 7) {
             Button("Search", systemImage: "magnifyingglass") { focused = true }
                 .keyboardShortcut("f", modifiers: .command)
+                .foregroundStyle(focused ? Color.accentColor : Color.secondary)
+                .help("\(prompt) (⌘F)")
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .focused($focused)
                 #if os(iOS)
                     .textInputAutocapitalization(.never)
+                #else
+                    .onExitCommand {
+                        text = ""
+                        focused = false
+                    }
                 #endif
             if !text.isEmpty {
-                Button("Clear Search", systemImage: "xmark.circle.fill") { text = "" }
+                Button("Clear Search", systemImage: "xmark.circle.fill") {
+                    text = ""
+                    focused = true
+                }
+                .foregroundStyle(.secondary)
+                .help("Clear Search")
             }
         }
-        .buttonStyle(.plain)
-        .labelStyle(.iconOnly)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+        .searchFieldStyle(focused: focused)
     }
 }
 

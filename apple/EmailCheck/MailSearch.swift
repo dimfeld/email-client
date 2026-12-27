@@ -45,8 +45,8 @@ struct MailSearch<Content: View>: View {
             Divider()
             content(showing)
                 .scrollDismissesKeyboard(.immediately)
-                .onChange(of: nav.selected) {
-                    if focused { focusedPane.wrappedValue = nil }
+                .onChange(of: nav.selected) { _, id in
+                    if focused && id != nil { focusedPane.wrappedValue = nil }
                 }
                 .overlay(alignment: .top) {
                     if showing {
@@ -98,6 +98,7 @@ struct MailSearch<Content: View>: View {
                 focusedPane.wrappedValue = .search
             }
             .keyboardShortcut("f", modifiers: .command)
+            .help("Search Mail (⌘F)")
             .foregroundStyle(focused ? Color.accentColor : Color.secondary)
             TextField("Search mail", text: $nav.search)
                 .accessibilityIdentifier("mailSearch")
@@ -132,18 +133,10 @@ struct MailSearch<Content: View>: View {
                     focusedPane.wrappedValue = .search
                 }
                 .foregroundStyle(.secondary)
+                .help("Clear Search")
             }
         }
-        .buttonStyle(.plain)
-        .labelStyle(.iconOnly)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
-        .overlay {
-            if focused {
-                RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor, lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
+        .searchFieldStyle(focused: focused)
     }
 
     private func choose(_ suggestion: SearchSuggestion) {
@@ -161,7 +154,6 @@ struct MailSearch<Content: View>: View {
         if showing, let item = suggestions.first(where: { $0.id == selection.id }) {
             choose(item)
         } else {
-            if let id = nav.selected, !nav.order.contains(id) { nav.selected = nil }
             focusedPane.wrappedValue = .list
         }
     }
@@ -173,6 +165,21 @@ struct MailSearch<Content: View>: View {
     private func cancel() {
         nav.search = ""
         focusedPane.wrappedValue = .list
+    }
+}
+
+extension View {
+    func searchFieldStyle(focused: Bool) -> some View {
+        buttonStyle(.plain)
+            .labelStyle(.iconOnly)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                if focused {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 

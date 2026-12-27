@@ -3,6 +3,25 @@ import Testing
 
 @testable import EmailCheckCore
 
+@Test func selectingAllKeepsTheCursorOnTheCurrentConversation() throws {
+    let rows = try ["first", "middle", "last"].map { try #require(makeThread($0).summary) }
+    let ids = Set(rows.map(\.id))
+    var selection = MailSelection()
+    selection.begin(at: rows[1].id)
+    selection.select(ids, from: rows)
+    #expect(selection.ids == ids)
+    #expect(selection.cursor == rows[1].id)
+    selection.select([], from: rows)
+    #expect(selection.count == 0 && selection.active)
+    #expect(selection.cursor == rows[1].id)
+    selection.move(1, in: rows.map(\.id))
+    #expect(selection.cursor == rows[2].id)
+    selection.select(ids, from: Array(rows.dropLast()))
+    #expect(selection.cursor == rows[0].id)
+    selection.select([], from: [])
+    #expect(selection.cursor == nil)
+}
+
 @Test func selectionKeepsTheFirstSnapshotAndRestrictsBulkActionsToTheVisibleAccount() throws {
     var first = makeThread()
     let second = makeThread(account: secondary)

@@ -41,13 +41,19 @@ struct MailSelection {
     // A range selection can overlap earlier picks. Keep the earlier message IDs.
     mutating func select(_ ids: Set<ThreadID>, from rows: [ThreadSummary]) {
         active = true
+        let previousCursor = cursor
         let old = picked
         picked = [:]
         for row in rows where ids.contains(row.id) {
             picked[row.id] = old[row.id] ?? row.targets
             if old[row.id] == nil { cursor = row.id }
         }
-        if let cursor, !contains(cursor) { self.cursor = rows.first(where: { contains($0.id) })?.id }
+        if picked.isEmpty || picked.count == rows.count {
+            // Select All and Deselect All should keep the list at the current conversation.
+            cursor = rows.first(where: { $0.id == previousCursor })?.id ?? rows.first?.id
+        } else if let cursor, !contains(cursor) {
+            self.cursor = rows.first(where: { contains($0.id) })?.id
+        }
     }
 
     mutating func prune(to order: [ThreadID]) {

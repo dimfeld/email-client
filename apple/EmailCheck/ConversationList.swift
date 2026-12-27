@@ -4,19 +4,18 @@ struct ConversationList: View {
     let focusedPane: FocusState<MailPane?>.Binding
     @Environment(MailNavigation.self) private var nav
     @Environment(Mailbox.self) private var box
-    @State private var filter = QuickFilter.all
-    @State private var matches: [ThreadID] = []
+    @State private var matches: [ThreadID]?
     @State private var organizerMatches = OrganizerMatches()
     @State private var showOrganizer = true
     @State private var remote: [ThreadID] = []
     @State private var offset = 0
     @State private var hasMore = true
-    @State private var searching = false
     @State private var issue: String?
 
     private var folder: MailFolder { nav.folder ?? .inbox }
     private var query: ListQuery { nav.listQuery }
     private var filtering: Bool { !query.search.isEmpty }
+    private var searching: Bool { filtering && matches == nil && remote.isEmpty }
 
     private var moreMail: Bool {
         hasMore && (filtering || folder != .pinned) && !box.state.info.workOffline
@@ -28,12 +27,14 @@ struct ConversationList: View {
     private var results: [ThreadSummary] {
         if !filtering { return box.state.list(account: nav.account, folder: folder) }
         var seen = Set<ThreadID>()
-        return (remote + matches).filter {
+        return (remote + (matches ?? [])).filter {
             (nav.account == nil || $0.account == nav.account) && seen.insert($0).inserted
         }.compactMap { box.state.rows[$0] }
     }
 
     var body: some View {
+        @Bindable var nav = nav
+        let filter = nav.filter
         let rows = results.filter {
             filtering || filter.includes($0) || (filter == .unread && $0.id == nav.selected)
         }
@@ -41,7 +42,7 @@ struct ConversationList: View {
             List(selection: listSelection(rows)) {
                 if !filtering {
                     #if os(iOS)
-                        FilterBar(filter: $filter, folder: folder)
+                        FilterBar(filter: $nav.filter, folder: folder)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
                     #endif
@@ -57,12 +58,17 @@ struct ConversationList: View {
                             ) { fetchMore() }
                             .disabled(box.busy)
                         }
-                        Text(offset == 0 ? "Saved mail" : "Server and saved results")
-                            .font(.caption).foregroundStyle(.secondary)
+                        if searching {
+                            ProgressView("Searching saved mail").controlSize(.small)
+                        } else {
+                            Text(offset == 0 ? "Saved mail" : "Server and saved results")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if let issue { Text(issue).foregroundStyle(.secondary) }
-                if rows.isEmpty && !searching && !showingSuggestions && organizerMatches == OrganizerMatches()
+                if rows.isEmpty && issue == nil && !searching && !showingSuggestions
+                    && organizerMatches == OrganizerMatches()
                 {
                     placeholder
                 }
@@ -101,12 +107,16 @@ struct ConversationList: View {
                         .buttonStyle(.borderless)
                 }
             }
+            #if os(macOS)
+                // Start at the top of each filter. Reusing the table here also causes nested row updates.
+                .id(filter)
+            #endif
             .listStyle(.plain)
             .focused(focusedPane, equals: .list)
             #if os(macOS)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if !filtering {
-                        FilterBar(filter: $filter, folder: folder)
+                        FilterBar(filter: $nav.filter, folder: folder)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .frame(maxWidth: .infinity)
                             .background(.bar)
@@ -116,15 +126,19 @@ struct ConversationList: View {
                     guard focusedPane.wrappedValue != .search, nav.panel == nil, box.alert == nil else { return }
                     if nav.selection.active {
                         nav.performBulk(.delete, in: box)
-                    } else if let id = nav.selected, let row = box.state.rows[id] {
+                    } else if let id = nav.visibleSelection, let row = box.state.rows[id] {
                         nav.perform(.delete, on: row, in: box)
                     }
                 }
                 .onExitCommand { nav.selection.clear() }
             #endif
-            .onChange(of: rows.map(\.id), initial: true) { _, ids in
-                nav.order = ids
-                nav.selection.prune(to: ids)
+            .onChange(of: searching ? nil : rows.map(\.id), initial: true) { _, ids in
+                // A pending search has no keyboard targets. Keep the reader until the results arrive.
+                nav.order = ids ?? []
+                nav.selection.prune(to: nav.order)
+                if ids != nil, nav.selected != nil, nav.visibleSelection == nil {
+                    nav.selected = nil
+                }
             }
             .onChange(of: filter) {
                 nav.selection.clear()
@@ -133,7 +147,7 @@ struct ConversationList: View {
                 }
             }
         }
-        .navigationTitle(folder.title(in: box.state.info))
+        .navigationTitle(filtering ? "Search Results" : folder.title(in: box.state.info))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -172,21 +186,16 @@ struct ConversationList: View {
                 }
             }
         }
-        .onChange(of: folder) { filter = .all }
         .onChange(of: query) {
             hasMore = true
             offset = 0
             issue = nil
-            matches = []
+            matches = nil
             organizerMatches = OrganizerMatches()
             remote = []
         }
         .task(id: SearchTask(query: query, revision: box.state.revision)) {
-            guard filtering else {
-                searching = false
-                return
-            }
-            searching = true
+            guard filtering else { return }
             do {
                 try await Task.sleep(for: .milliseconds(180))
                 let results = try await box.cache.search(query.search, account: query.account)
@@ -196,9 +205,11 @@ struct ConversationList: View {
                 organizerMatches = organizer
                 issue = nil
             } catch {
-                if !Task.isCancelled { issue = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                matches = []
+                organizerMatches = OrganizerMatches()
+                issue = error.localizedDescription
             }
-            if !Task.isCancelled { searching = false }
         }
     }
 
@@ -209,6 +220,7 @@ struct ConversationList: View {
                 return nav.selected.map { [$0] } ?? []
             } set: { ids in
                 if nav.selection.active || ids.count > 1 {
+                    if !nav.selection.active { nav.selection.begin(at: nav.initialCursor) }
                     nav.selection.select(ids, from: rows)
                 } else {
                     nav.selected = ids.first
@@ -311,16 +323,20 @@ struct ConversationList: View {
 
     @ViewBuilder private var placeholder: some View {
         if filtering {
-            ContentUnavailableView(
-                "No Matches", systemImage: "magnifyingglass",
-                description: Text("Try a word, an address or a phrase in quotes."))
-        } else if filter != .all {
+            ContentUnavailableView {
+                Label("No Matches", systemImage: "magnifyingglass")
+            } description: {
+                Text("Try a word, an address or a phrase in quotes.")
+            } actions: {
+                Button("Clear Search") { nav.search = "" }
+            }
+        } else if nav.filter != .all {
             ContentUnavailableView {
                 Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
             } description: {
                 Text("This filter applies to mail saved on this device.")
             } actions: {
-                Button("Show All") { filter = .all }
+                Button("Show All") { nav.filter = .all }
             }
         } else if box.state.info.lastSync == nil && box.syncing {
             ProgressView("Saving mail for offline use").frame(maxWidth: .infinity).padding()
@@ -382,11 +398,18 @@ private struct SelectionBar: View {
         let all = nav.selection.count == rows.count
         VStack(spacing: 0) {
             Divider()
-            HStack(spacing: 15) {
+            HStack(spacing: 8) {
                 Button(all ? "Deselect All" : "Select All") {
                     nav.selection.select(all ? [] : Set(rows.map(\.id)), from: rows)
-                }.disabled(rows.isEmpty)
-                Text("\(nav.selection.count) selected").font(.callout).foregroundStyle(.secondary)
+                }
+                .fixedSize()
+                .disabled(rows.isEmpty)
+                ViewThatFits(in: .horizontal) {
+                    Text("\(nav.selection.count) selected")
+                    Text("\(nav.selection.count)")
+                }
+                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .accessibilityLabel("\(nav.selection.count) selected")
                 Spacer(minLength: 0)
                 if nav.listQuery.view == "inbox" { action(.archive) }
                 action(.delete)

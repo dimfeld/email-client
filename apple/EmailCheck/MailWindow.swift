@@ -79,6 +79,7 @@ final class MailNavigation {
             if let folder, folder != lastFolder {
                 selected = nil
                 search = ""
+                filter = .all
                 lastFolder = folder
             }
         }
@@ -125,6 +126,7 @@ final class MailNavigation {
         if account != nil { account = source.account }
         destination = .mail(.all)
         search = ""
+        filter = .all
         selected = source.thread
         sourceMessage = source.message
         compactColumn = .detail
@@ -145,6 +147,7 @@ final class MailNavigation {
     }
     var panel: Panel?
     var undoableChange: ChangeGroup?
+    var filter = QuickFilter.all
     var search = "" {
         didSet { if search != oldValue { selection.clear() } }
     }
@@ -154,10 +157,12 @@ final class MailNavigation {
         ListQuery(account: account, folder: folder ?? .inbox, search: search)
     }
 
-    var initialCursor: ThreadID? {
-        if let selected, order.contains(selected) { return selected }
-        return order.first
+    var visibleSelection: ThreadID? {
+        guard let selected, order.contains(selected) else { return nil }
+        return selected
     }
+
+    var initialCursor: ThreadID? { visibleSelection ?? order.first }
 
     func performBulk(_ action: MailAction, in box: Mailbox) {
         guard folder != nil, selection.active else { return }
@@ -266,6 +271,7 @@ struct MailWindow: View {
                     .navigationSplitViewColumnWidth(min: 285, ideal: 335, max: 480)
             } else {
                 ScrollViewReader { reader in
+                    let target = nav.selection.active ? nav.selection.cursor : nav.visibleSelection
                     ConversationList(focusedPane: $focusedPane)
                         #if os(iOS)
                             .onKeyPress(.rightArrow) {
@@ -279,10 +285,12 @@ struct MailWindow: View {
                         #endif
                         .onChange(of: navigation.selected) { _, id in
                             navigation.keepReaderFocus = id != nil && focusedPane == .detail
-                            if let id { reader.scrollTo(id) }
                         }
-                        .onChange(of: navigation.selection.cursor) { _, id in
-                            if let id { reader.scrollTo(id) }
+                        .task(id: target) {
+                            // Let AppKit finish updating its rows before scrolling to a new selection.
+                            guard let target else { return }
+                            await Task.yield()
+                            if !Task.isCancelled { reader.scrollTo(target) }
                         }
                 }
                 .navigationSplitViewColumnWidth(min: 300, ideal: 365, max: 500)
@@ -383,15 +391,24 @@ struct MailWindow: View {
         if let kind = navigation.organizer {
             OrganizerDetail(kind: kind, compact: compact)
         } else if navigation.selection.active {
-            ContentUnavailableView(
-                "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
-                description: Text("Choose an action in the conversation list."))
+            if navigation.selection.count == 0 {
+                ContentUnavailableView(
+                    "Select Conversations", systemImage: "checkmark.circle",
+                    description: Text("Select the circle next to each conversation."))
+            } else {
+                ContentUnavailableView(
+                    "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
+                    description: Text("Choose an action in the conversation list."))
+            }
         } else if let id = navigation.selected, let row = box.state.rows[id] {
             Reader(row: row, focusedPane: $focusedPane).id(id)
+        } else if navigation.order.isEmpty {
+            ContentUnavailableView("No Conversation Selected", systemImage: "envelope.open")
         } else {
+            let count = navigation.order.count
+            let description = count == 1 ? "1 conversation in this list" : "\(count) conversations in this list"
             ContentUnavailableView(
-                "Select a Conversation", systemImage: "envelope.open",
-                description: Text("\(box.state.rows.count) conversations saved on this device"))
+                "Select a Conversation", systemImage: "envelope.open", description: Text(description))
         }
     }
 
@@ -485,14 +502,14 @@ struct MailWindow: View {
     }
 
     private var selectedRow: ThreadSummary? {
-        guard let id = navigation.selected else { return nil }
+        guard let id = navigation.visibleSelection else { return nil }
         return box.state.rows[id]
     }
 
     private func moveSelection(_ step: Int) {
         if let next = navigation.neighbor(step) {
             navigation.selected = next
-        } else if navigation.selected.map({ navigation.order.contains($0) }) != true {
+        } else if navigation.visibleSelection == nil {
             navigation.selected = navigation.order.first
         }
     }
@@ -504,11 +521,11 @@ struct MailWindow: View {
     }
 
     private func shortcutReply(_ mode: ComposeMode) -> KeyPress.Result {
-        guard let id = navigation.selected else { return .ignored }
+        guard let id = navigation.visibleSelection else { return .ignored }
         Task {
             do {
                 guard let thread = try await box.cache.thread(id), let message = thread.messages.last,
-                    navigation.folder != nil, navigation.selected == id, navigation.panel == nil
+                    navigation.folder != nil, navigation.visibleSelection == id, navigation.panel == nil
                 else { return }
                 navigation.panel = .compose(OutgoingMail(account: id.account, message: message, mode: mode))
             } catch {
