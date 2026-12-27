@@ -14,9 +14,8 @@
         }
     }
 
-    @Test @MainActor
-    func richDraftKeepsMarkupAndExportsReadableText() async throws {
-        let sink = EditorSink()
+    @MainActor
+    private func editorPage(_ sink: EditorSink) async throws -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -24,6 +23,13 @@
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 410, height: 300), configuration: config)
         view.loadHTMLString(DraftHTML.document, baseURL: nil)
         try await waitForSync { !view.isLoading }
+        return view
+    }
+
+    @Test @MainActor
+    func richDraftKeepsMarkupAndExportsReadableText() async throws {
+        let sink = EditorSink()
+        let view = try await editorPage(sink)
         func run(_ script: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
             try await view.callAsyncJavaScript(
                 script, arguments: arguments, in: nil, contentWorld: .defaultClient)
@@ -51,5 +57,47 @@
         _ = try await run(DraftHTML.install, ["html": "", "text": "Keep <this> & that\nNext line"])
         let fallback = try await run("return document.getElementById('message').innerText") as? String
         #expect(fallback == "Keep <this> & that\nNext line")
+        let aligned =
+            try await run(
+                """
+                window.draft.focus();
+                window.draft.format('justifyRight');
+                return window.draft.content();
+                """) as? [String: String]
+        let alignedHTML = try #require(aligned?["html"])
+        #expect(alignedHTML.contains("text-align: right"))
+        #expect(alignedHTML.contains("&lt;this&gt; &amp; that"))
+    }
+
+    @Test @MainActor
+    func richDraftExportsWebFormatting() async throws {
+        let view = try await editorPage(EditorSink())
+        let html = "<p>Title</p><p>Center</p><p>Remove</p><p>Guide</p><p>First</p>"
+        _ = try await view.callAsyncJavaScript(
+            DraftHTML.install, arguments: ["html": html, "text": ""], in: nil, contentWorld: .defaultClient)
+        let result = try await view.callAsyncJavaScript(
+            """
+            window.draft.focus();
+            function format(index, command, value = '') {
+              const node = document.getElementById('message').children[index].firstChild;
+              getSelection().setBaseAndExtent(node, 0, node, node.length);
+              document.dispatchEvent(new Event('selectionchange'));
+              window.draft.format(command, value);
+            }
+            format(0, 'formatBlock', 'h2');
+            format(1, 'justifyCenter');
+            format(2, 'strikeThrough');
+            format(3, 'createLink', 'https://example.org/guide');
+            format(4, 'insertOrderedList');
+            return window.draft.content();
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        let content = try #require(result as? [String: String])
+        let body = try #require(content["html"])
+        #expect(body.contains("<h2>Title</h2>"))
+        #expect(body.contains("text-align: center"))
+        #expect(body.contains("<s>Remove</s>"))
+        #expect(body.contains("href=\"https://example.org/guide\""))
+        #expect(body.contains("<ol>") && body.contains("<li>"))
+        #expect(content["text"]?.contains("First") == true)
     }
 #endif
