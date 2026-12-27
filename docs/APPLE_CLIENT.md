@@ -196,8 +196,6 @@ For a single message with an authenticated sender, the notification service can 
 - From a dated item in a message, open **Add to Apple Apps** to copy it to Apple Calendar or Apple Reminders. Grant access when iOS asks.
 - A `mailto:` link opens a draft with the addresses, subject and body from the link. The draft opens for review before sending.
 
-### Sign the extensions and enable default mail
+### Sign the extensions
 
 Register the app and both extension identifiers with your Apple developer team. Assign App Group `group.com.dimfeld.EmailCheck` to `com.dimfeld.EmailCheck` and `com.dimfeld.EmailCheck.Share`. Turn on Communication Notifications for the main app and `com.dimfeld.EmailCheck.NotificationService`. Use provisioning profiles that include the configured capabilities.
-
-To make the app available as an iOS default email client, the Apple Developer Account Holder must obtain the [managed default email entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.mail-client). After approval, set `EMAIL_CHECK_IOS_ENTITLEMENTS` to `Config/EmailCheck-DefaultMail.entitlements` in the iOS build. Install the signed app and select it as the default email app in iOS Settings.
