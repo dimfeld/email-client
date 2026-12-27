@@ -616,7 +616,15 @@ private struct ChangeToast: View {
         }
         .padding(12)
         .frame(maxWidth: 400)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .background {
+            Button {
+                if nav.undoableChange?.id == item.id { nav.undoableChange = nil }
+            } label: {
+                RoundedRectangle(cornerRadius: 10).fill(.regularMaterial)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss notification")
+        }
         .shadow(radius: 4)
         .padding(12)
     }
