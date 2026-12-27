@@ -290,6 +290,7 @@ struct CalendarBoard: View {
         Button { calendar.go(to: .now) } label: {
             if inMail { Text("Today").mailTapTarget() } else { Text("Today") }
         }
+        .help("Go to Today")
         shiftButton(1)
     }
 
@@ -300,13 +301,18 @@ struct CalendarBoard: View {
         return Button {
             calendar.go(to: span.shift(calendar.date, by: step, calendar: local))
         } label: {
-            if inMail { label.mailTapTarget() } else { label }
+            #if os(macOS)
+                label.frame(width: 22, height: 22).contentShape(Rectangle())
+            #else
+                if inMail { label.mailTapTarget() } else { label }
+            #endif
         }.help(name)
     }
 
     private var datePicker: some View {
         DatePicker("Go to date", selection: calendar.dateSelection, displayedComponents: .date)
             .datePickerStyle(.compact).labelsHidden()
+            .help("Go to Date")
     }
 
     private var visibilityMenu: some View {
@@ -319,7 +325,9 @@ struct CalendarBoard: View {
         } label: {
             let label = Label("Calendars", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly)
             if inMail { label.mailTapTarget() } else { label }
-        }.disabled(library.accounts(for: nav.account).isEmpty)
+        }
+        .help("Show or Hide Calendars")
+        .disabled(library.accounts(for: nav.account).isEmpty)
     }
 
     private func header(_ range: CalendarRange) -> some View {

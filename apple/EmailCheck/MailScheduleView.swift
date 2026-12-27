@@ -42,8 +42,16 @@ struct MailScheduleView: View {
                     Button {
                         nav.calendar.go(to: calendar.date, span: .day)
                         open(.calendar)
-                    } label: { Text("Calendar").mailTapTarget() }
-                    Button { open(.contacts) } label: { Text("Contacts").mailTapTarget() }
+                    } label: {
+                        Label("Calendar", systemImage: "calendar").mailTapTarget()
+                    }
+                    .help("Open Calendar")
+                    Button {
+                        open(.contacts)
+                    } label: {
+                        Label("Contacts", systemImage: "person.crop.rectangle").mailTapTarget()
+                    }
+                    .help("Open Contacts")
                 }
                 Spacer(minLength: 0)
                 Button {
