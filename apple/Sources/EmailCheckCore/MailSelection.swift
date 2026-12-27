@@ -18,38 +18,38 @@ struct SelectedMessages: Sendable {
 }
 
 struct MailSelection {
-    private(set) var active = false
     private(set) var cursor: ThreadID?
     private var picked: [ThreadID: MessageTargets] = [:]
 
+    var active: Bool { !picked.isEmpty }
     var count: Int { picked.count }
     var ids: Set<ThreadID> { Set(picked.keys) }
     func contains(_ id: ThreadID) -> Bool { picked[id] != nil }
 
-    mutating func begin(at id: ThreadID?) {
-        active = true
-        cursor = id
-    }
-
     mutating func clear() { self = MailSelection() }
 
     mutating func toggle(_ row: ThreadSummary) {
-        begin(at: row.id)
-        if picked.removeValue(forKey: row.id) == nil { picked[row.id] = row.targets }
+        if picked.removeValue(forKey: row.id) == nil {
+            picked[row.id] = row.targets ?? MessageTargets([])
+        }
+        cursor = active ? row.id : nil
     }
 
     // A range selection can overlap earlier picks. Keep the earlier message IDs.
-    mutating func select(_ ids: Set<ThreadID>, from rows: [ThreadSummary]) {
-        active = true
-        let previousCursor = cursor
+    mutating func select(_ ids: Set<ThreadID>, from rows: [ThreadSummary], startingAt start: ThreadID? = nil)
+    {
+        let previousCursor = cursor ?? start
+        cursor = previousCursor
         let old = picked
         picked = [:]
         for row in rows where ids.contains(row.id) {
-            picked[row.id] = old[row.id] ?? row.targets
+            picked[row.id] = old[row.id] ?? row.targets ?? MessageTargets([])
             if old[row.id] == nil { cursor = row.id }
         }
-        if picked.isEmpty || picked.count == rows.count {
-            // Select All and Deselect All should keep the list at the current conversation.
+        if !active {
+            cursor = nil
+        } else if picked.count == rows.count {
+            // Select All keeps the list at the current conversation.
             cursor = rows.first(where: { $0.id == previousCursor })?.id ?? rows.first?.id
         } else if let cursor, !contains(cursor) {
             self.cursor = rows.first(where: { contains($0.id) })?.id
@@ -60,7 +60,11 @@ struct MailSelection {
         guard active else { return }
         let visible = Set(order)
         picked = picked.filter { visible.contains($0.key) }
-        if cursor.map(visible.contains) != true { cursor = order.first }
+        if !active {
+            cursor = nil
+        } else if cursor.map(visible.contains) != true {
+            cursor = order.first
+        }
     }
 
     mutating func move(_ step: Int, in order: [ThreadID]) {

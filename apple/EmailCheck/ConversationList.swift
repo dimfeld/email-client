@@ -173,10 +173,6 @@ struct ConversationList: View {
                 if nav.selection.active {
                     Button("Done") { nav.selection.clear() }
                 } else {
-                    Button("Select Conversations", systemImage: "checkmark.circle") {
-                        nav.selection.begin(at: nav.initialCursor)
-                        focusedPane.wrappedValue = .list
-                    }.disabled(rows.isEmpty).help("Select Conversations (X)")
                     ChatButton()
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await box.refresh() } }
                         .keyboardShortcut("r", modifiers: .command)
@@ -225,8 +221,7 @@ struct ConversationList: View {
                 return nav.selected.map { [$0] } ?? []
             } set: { ids in
                 if nav.selection.active || ids.count > 1 {
-                    if !nav.selection.active { nav.selection.begin(at: nav.initialCursor) }
-                    nav.selection.select(ids, from: rows)
+                    nav.selection.select(ids, from: rows, startingAt: nav.initialCursor)
                 } else {
                     nav.selected = ids.first
                 }
@@ -244,13 +239,21 @@ struct ConversationList: View {
         let selected = nav.selection.contains(row.id)
         let check = Image(systemName: selected ? "checkmark.circle.fill" : "circle")
             .font(.title3).foregroundStyle(selected ? Color.accentColor : .secondary)
+            .frame(minWidth: 35, minHeight: 35)
+            .contentShape(Rectangle())
         let isCursor = nav.selection.active && nav.selection.cursor == row.id
         #if os(macOS)
-            HStack {
+            HStack(alignment: .top, spacing: 11) {
                 if nav.selection.active {
-                    Button { nav.selection.toggle(row) } label: { check }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(selected ? "Deselect \(row.subject)" : "Select \(row.subject)")
+                    Button {
+                        nav.selection.toggle(row)
+                    } label: {
+                        check
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(selected ? "Deselect \(row.subject)" : "Select \(row.subject)")
+                } else {
+                    avatarButton(for: content)
                 }
                 content
             }
@@ -260,9 +263,14 @@ struct ConversationList: View {
             }
         #else
             if nav.selection.active {
-                Button { nav.selection.toggle(row) } label: {
-                    HStack { check.accessibilityHidden(true); content }
-                        .contentShape(Rectangle())
+                Button {
+                    nav.selection.toggle(row)
+                } label: {
+                    HStack(alignment: .top, spacing: 11) {
+                        check.accessibilityHidden(true)
+                        content
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -270,9 +278,26 @@ struct ConversationList: View {
                     if isCursor { Capsule().fill(.tint).frame(width: 3).offset(x: -8) }
                 }
             } else {
-                NavigationLink(value: row.id) { content }
+                HStack(alignment: .top, spacing: 11) {
+                    avatarButton(for: content)
+                    NavigationLink(value: row.id) { content }
+                }
             }
         #endif
+    }
+
+    private func avatarButton(for content: ConversationRow) -> some View {
+        Button {
+            nav.selection.toggle(content.row)
+            focusedPane.wrappedValue = .list
+        } label: {
+            SenderAvatar(name: content.name, unread: content.row.unread)
+                .padding(.top, 2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Select \(content.row.subject)")
+        .help("Select Conversation")
     }
 
     private func organizerSection(_ library: Library) -> some View {
@@ -451,75 +476,67 @@ private struct ConversationRow: View {
         private let previewFont = Font.subheadline
     #endif
 
+    private var address: String { showRecipient ? row.to : row.from }
+    var name: String { showRecipient && address.isEmpty ? "Unknown recipient" : Message.name(address) }
+
     var body: some View {
-        let address = showRecipient ? row.to : row.from
-        let name = showRecipient && address.isEmpty ? "Unknown recipient" : Message.name(address)
         let large = typeSize.isAccessibilitySize
         let details =
             large
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 6))
-        HStack(alignment: .top, spacing: 11) {
-            if !large {
-                SenderAvatar(name: name, unread: row.unread)
-                    .padding(.top, 2)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(showRecipient ? "To \(name)" : name)
+                    .font(.headline).fontWeight(row.unread ? .bold : .medium)
+                    .lineLimit(large ? 2 : 1)
+                    .help(address)
+                if row.messageCount > 1 {
+                    Text("\(row.messageCount)").font(.caption).foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityLabel("\(row.messageCount) messages")
+                }
+                Spacer(minLength: 2)
+                if !large { indicators }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    if large && row.unread {
-                        Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint)
-                            .accessibilityHidden(true)
-                    }
-                    Text(showRecipient ? "To \(name)" : name)
-                        .font(.headline).fontWeight(row.unread ? .bold : .medium)
-                        .lineLimit(large ? 2 : 1)
-                        .help(address)
-                    if row.messageCount > 1 {
-                        Text("\(row.messageCount)").font(.caption).foregroundStyle(.secondary)
-                            .fixedSize()
-                            .accessibilityLabel("\(row.messageCount) messages")
-                    }
-                    Spacer(minLength: 2)
-                    if !large { indicators }
-                }
-                if large { indicators }
-                Text(row.subject).font(subjectFont).fontWeight(row.unread ? .semibold : .regular)
-                    .lineLimit(large ? 3 : 1)
-                    .help(row.subject)
-                if !row.snippet.isEmpty {
-                    Text(row.snippet).font(previewFont).foregroundStyle(.secondary).lineLimit(1)
-                }
-                details {
-                    if let wake = row.wakeDate {
-                        Label(wake.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
-                            .foregroundStyle(.orange)
-                    } else if let category = box.state.info.categories.first(where: { $0.id == row.category })
-                    {
-                        HStack(spacing: 4) {
-                            if row.important {
-                                Image(systemName: "exclamationmark.circle.fill").accessibilityLabel("Important")
-                            }
-                            Text(category.name)
+            if large { indicators }
+            Text(row.subject).font(subjectFont).fontWeight(row.unread ? .semibold : .regular)
+                .lineLimit(large ? 3 : 1)
+                .help(row.subject)
+            if !row.snippet.isEmpty {
+                Text(row.snippet).font(previewFont).foregroundStyle(.secondary).lineLimit(1)
+            }
+            details {
+                if let wake = row.wakeDate {
+                    Label(wake.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
+                        .foregroundStyle(.orange)
+                } else if let category = box.state.info.categories.first(where: { $0.id == row.category }) {
+                    HStack(spacing: 4) {
+                        if row.important {
+                            Image(systemName: "exclamationmark.circle.fill").accessibilityLabel("Important")
                         }
-                        .foregroundStyle(row.important ? importantColor : Color.secondary)
+                        Text(category.name)
                     }
-                    if !large { Spacer(minLength: 0) }
-                    if nav.account == nil, box.state.info.accounts.count > 1,
-                        let account = box.state.info.accounts.first(where: { $0.email == row.id.account })
-                    {
-                        Text(account.label(in: box.state.info.accounts))
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                            .help(account.email)
-                    }
+                    .foregroundStyle(row.important ? importantColor : Color.secondary)
                 }
-                .padding(.top, 2)
-                .font(.caption.weight(.medium))
-                .lineLimit(large ? 2 : 1)
+                if !large { Spacer(minLength: 0) }
+                if nav.account == nil, box.state.info.accounts.count > 1,
+                    let account = box.state.info.accounts.first(where: { $0.email == row.id.account })
+                {
+                    Text(account.label(in: box.state.info.accounts))
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                        .help(account.email)
+                }
             }
+            .padding(.top, 2)
+            .font(.caption.weight(.medium))
+            .lineLimit(large ? 2 : 1)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(row.unread ? "Unread" : "Read")
     }

@@ -391,15 +391,9 @@ struct MailWindow: View {
         if let kind = navigation.organizer {
             OrganizerDetail(kind: kind, compact: compact)
         } else if navigation.selection.active {
-            if navigation.selection.count == 0 {
-                ContentUnavailableView(
-                    "Select Conversations", systemImage: "checkmark.circle",
-                    description: Text("Select the circle next to each conversation."))
-            } else {
-                ContentUnavailableView(
-                    "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
-                    description: Text("Choose an action in the conversation list."))
-            }
+            ContentUnavailableView(
+                "\(navigation.selection.count) Selected", systemImage: "checkmark.circle",
+                description: Text("Choose an action in the conversation list."))
         } else if let id = navigation.selected, let row = box.state.rows[id] {
             Reader(row: row, focusedPane: $focusedPane).id(id)
         } else if navigation.order.isEmpty {

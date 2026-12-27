@@ -109,7 +109,7 @@ You can search and read saved items offline. The calendar cache starts 14 days b
 
 ## Changes and delivery
 
-Select **Select Conversations** and choose rows, or use **Select All** for the visible list. On Mac, you can also use Command-click or Shift-click. Use J and K to move between rows without opening them. Select **Done** to clear the selection.
+Select a sender avatar to start selecting conversations. Select the circles to add or remove conversations, or use **Select All** for the visible list. On Mac, you can also use Command-click or Shift-click. Use J and K to move between rows without opening them. Deselect every row or select **Done** to exit selection mode.
 
 Select **Archive** in an inbox view or **Move to Trash** in any view. Archive applies only to messages that were in the inbox when you selected the conversation. New replies stay separate. One **Undo** cancels the group. If a conversation needs review, the other changes can still sync.
 
