@@ -24,6 +24,7 @@ enum Destination: Hashable {
 
 enum Panel: Identifiable {
     case settings, drafts, changes
+    case chat(ChatContext?)
     case compose(OutgoingMail)
     case snooze(ThreadSummary)
 
@@ -32,6 +33,7 @@ enum Panel: Identifiable {
         case .settings: "settings"
         case .drafts: "drafts"
         case .changes: "changes"
+        case .chat: "chat"
         case .compose(let mail): mail.id.uuidString
         case .snooze(let row): "snooze" + row.id.storageKey
         }
@@ -47,6 +49,7 @@ final class MailNavigation {
     var account: String? {
         didSet {
             guard account != oldValue else { return }
+            chat.reset(account: account)
             selected = nil
             search = ""
             contactID = nil
@@ -77,6 +80,7 @@ final class MailNavigation {
     let notes = ItemBrowser<Note>()
     let todos = ItemBrowser<Todo>()
     let calendar = CalendarNavigation()
+    let chat = EmailChat()
     var contactID: String?
     var contactSearch = ""
 
@@ -332,6 +336,7 @@ struct MailWindow: View {
                 switch panel {
                 case .settings: ServerSettings()
                 case .changes: PendingChangesView()
+                case .chat(let context): ChatPanel(initial: context, chat: navigation.chat)
                 case .drafts: DraftsView()
                 case .compose(let mail): ComposerView(mail: mail)
                 case .snooze(let row): SnoozeView(row: row)

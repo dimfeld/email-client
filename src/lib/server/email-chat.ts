@@ -17,6 +17,7 @@ import type { StoredEmail } from './types';
 import { applyGmailMessageAction, type GmailMessageAction } from './gmail-actions';
 import { createDraft, saveDraft } from './composer';
 import { createPimChatTools } from './pim-chat-tools';
+import type { googleApiRequest } from './google-api';
 
 export type RelevanceCheck = (
   question: string,
@@ -61,7 +62,8 @@ export function createEmailChatTools(
   database: DatabaseSync,
   account?: string,
   check?: RelevanceCheck,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  google?: typeof googleApiRequest
 ) {
   const readSources = new Map<number, ChatSource>();
   const actions: ChatAction[] = [];
@@ -156,7 +158,8 @@ export function createEmailChatTools(
           database,
           connected,
           email.gmailId,
-          action as GmailMessageAction
+          action as GmailMessageAction,
+          google
         );
         const label = `${action} [${id}]`;
         actions.push({ kind: 'message', id, label });
@@ -175,10 +178,14 @@ export function createEmailChatTools(
       execute: async ({ id, text, replyAll }) => {
         const email = find(id);
         signal?.throwIfAborted();
-        const draft = await createDraft(database, {
-          mode: replyAll ? 'replyAll' : 'reply',
-          sourceEmailId: email.id,
-        });
+        const draft = await createDraft(
+          database,
+          {
+            mode: replyAll ? 'replyAll' : 'reply',
+            sourceEmailId: email.id,
+          },
+          google
+        );
         const saved = saveDraft(database, draft.id, draft.version, {
           ...draft,
           text: `${text}\n\n${draft.text.trimStart()}`,
@@ -189,7 +196,7 @@ export function createEmailChatTools(
         return { draftId: saved.id, sourceId: id, status: 'saved' };
       },
     }),
-    ...createPimChatTools(database, actions, signal),
+    ...createPimChatTools(database, actions, signal, find),
     ...(check
       ? {
           relevance: tool({
@@ -257,12 +264,20 @@ function progressText(name: string, input: unknown, output?: unknown): string {
   }
 }
 
+export type ChatDependencies = {
+  apiKey?: string;
+  stream?: typeof streamText;
+  check?: RelevanceCheck;
+  google?: typeof googleApiRequest;
+  nativeReferences?: boolean;
+};
+
 export async function chatWithEmail(
   database: DatabaseSync,
   messages: ChatMessage[],
   account?: string,
   signal?: AbortSignal,
-  dependencies: { apiKey?: string; stream?: typeof streamText; check?: RelevanceCheck } = {},
+  dependencies: ChatDependencies = {},
   currentMessageId?: number,
   onProgress?: (progress: ChatProgress) => void,
   onAnswerText?: (text: string) => void,
@@ -274,7 +289,8 @@ export async function chatWithEmail(
     database,
     account,
     dependencies.check ?? createRelevanceCheck(),
-    signal
+    signal,
+    dependencies.google
   );
   const result = (dependencies.stream ?? streamText)({
     model: createOpenAI({ apiKey }).responses(process.env.EMAIL_CHAT_MODEL ?? 'gpt-6-luna'),
@@ -334,9 +350,18 @@ Write a clear answer in plain text. Cite factual claims with [message ID], for e
     actions,
     references: [...new Set([...ids, ...actionMessageIds])].flatMap((id) => {
       const email = getEmail(database, id, account);
-      return email
-        ? [{ id, href: `/?account=${encodeURIComponent(email.accountEmail)}&message=${id}` }]
-        : [];
+      if (!email) return [];
+      const target =
+        dependencies.nativeReferences && email.threadKey
+          ? { account: email.accountEmail, key: email.threadKey, message: email.gmailId }
+          : undefined;
+      return [
+        {
+          id,
+          href: `/?account=${encodeURIComponent(email.accountEmail)}&message=${id}`,
+          ...(target && { target }),
+        },
+      ];
     }),
   };
 }

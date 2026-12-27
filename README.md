@@ -164,7 +164,7 @@ Select **Chat with email** in the inbox. Ask a question, then ask follow-up ques
 
 Set `OPENAI_API_KEY` to enable chat. It uses the existing GPT-6 Luna model by default; set `EMAIL_CHAT_MODEL` to use another Responses model that supports tools and structured output. When `TYPESAFE_API_KEY` is set, the model can ask Jev to check candidate relevance. Chat sends the question, conversation, and retrieved email content to these providers. Conversations remain in browser memory while the panel is open.
 
-Chat can only search and read downloaded mail. Answers include links to messages read during the request. It cannot change messages or send calendar replies. Check the linked messages when you need to confirm a detail.
+Chat searches downloaded mail, notes and to-dos. Check the linked messages to confirm a detail. At your request, the agent can change mail, edit notes or to-dos, and prepare reply drafts. It cannot send email or calendar replies. Review drafts in the web or Apple app before you send them.
 
 ## Calendar invitation replies
 

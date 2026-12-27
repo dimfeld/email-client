@@ -12,6 +12,7 @@ import {
   upsertEmails,
 } from '../src/lib/server/db';
 import { handleNativeRequest } from '../src/lib/server/native/api';
+import type { ChatDependencies } from '../src/lib/server/email-chat';
 import { createNote } from '../src/lib/server/notes';
 import { createPimCategory } from '../src/lib/server/pim-categories';
 import { createTodo } from '../src/lib/server/todos';
@@ -324,6 +325,52 @@ const google = (async (owner, url, options) => {
 
 setInterval(() => void wakeDueSnoozes(db, Date.now(), google), 5_000).unref();
 
+// Exercise the real tools and streaming contract without a model or provider key.
+const previewChat: ChatDependencies = {
+  apiKey: 'preview',
+  check: async () => true,
+  stream: ((options) => {
+    const id = Number(/Message (\d+) was open/.exec(String(options.instructions))?.[1]);
+    const question = String(options.messages?.at(-1)?.content ?? '')
+      .trim()
+      .toLowerCase();
+    const draft = question === 'draft a reply';
+    const answer = id
+      ? 'Sample response for the selected message [' + id + '].'
+      : 'This is a preview. Select a message and start a new chat to see a source link.';
+    return {
+      partialOutputStream: (async function* () {
+        if (id) {
+          const context = { toolCallId: 'preview', messages: [], context: {} };
+          const toolCall = { toolName: 'read', toolCallId: 'preview', input: { id } };
+          await options.onToolExecutionStart?.({ toolCall } as never);
+          const output = await options.tools!.read.execute!(
+            { id, offset: 0, length: 100 },
+            context
+          );
+          await options.onToolExecutionEnd?.({
+            toolCall,
+            toolOutput: { type: 'tool-result', output },
+          } as never);
+          if (draft) {
+            await options.tools!.createReplyDraft.execute!(
+              {
+                id,
+                text: 'Thank you for sending this. I will review it today.',
+                replyAll: false,
+              },
+              context
+            );
+          }
+        }
+        yield { answer: 'Sample' };
+        yield { answer };
+      })(),
+      output: Promise.resolve({ answer, sourceIds: id ? [id] : [] }),
+    };
+  }) as ChatDependencies['stream'],
+};
+
 const server = Bun.serve({
   hostname: '127.0.0.1',
   idleTimeout: 60,
@@ -334,6 +381,7 @@ const server = Bun.serve({
     return handleNativeRequest(request, operation, {
       database: db,
       token: 'preview',
+      chat: previewChat,
       google,
       wakeOutbox() {
         setTimeout(() => void sendNextDraft(db, google), 10500);

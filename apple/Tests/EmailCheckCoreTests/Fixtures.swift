@@ -53,6 +53,8 @@ actor FixtureService: MailService {
     var pages = 0
     var manifests = 0
     var connections = 0
+    var chatRequests: [ChatRequest] = []
+    var chatSink: AsyncStream<ChatEvent>.Continuation?
     var eventsSink: AsyncStream<Set<String>>.Continuation?
     var libraryCalls = 0
 
@@ -85,6 +87,17 @@ actor FixtureService: MailService {
 
     func notify(_ scopes: Set<String>) { eventsSink?.yield(scopes) }
     func dropStream() { eventsSink?.finish() }
+
+    func chat(_ request: ChatRequest, receive: @Sendable (ChatEvent) async throws -> Void) async throws {
+        chatRequests.append(request)
+        let (events, sink) = AsyncStream<ChatEvent>.makeStream()
+        chatSink = sink
+        defer { chatSink = nil }
+        for await event in events { try await receive(event) }
+    }
+
+    func emit(_ event: ChatEvent) { chatSink?.yield(event) }
+    func finishChat() { chatSink?.finish() }
 
     func threads(_ ids: [ThreadID]) throws -> [MailThread] {
         try check()

@@ -81,6 +81,7 @@ struct ListQuery: Encodable, Equatable, Sendable {
 protocol MailService: Sendable, DraftService {
     var serverId: String { get }
     func stateChanges(_ receive: @Sendable (Set<String>) async -> Void) async throws
+    func chat(_ request: ChatRequest, receive: @Sendable (ChatEvent) async throws -> Void) async throws
     func manifest(limit: Int, extra: [ThreadID]) async throws -> Manifest
     func threads(_ ids: [ThreadID]) async throws -> [MailThread]
     func list(_ query: ListQuery) async throws -> MailPage

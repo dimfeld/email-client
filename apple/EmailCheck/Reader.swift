@@ -85,8 +85,11 @@ struct Reader: View {
                         return .handled
                     }
                     .toolbar { ReaderToolbar(row: row, latest: latest) }
-                    .onAppear {
+                    .task(id: nav.sourceMessage) {
                         if let message = nav.sourceMessage {
+                            if message != latest.id { showHistory = true }
+                            await Task.yield()
+                            guard !Task.isCancelled, nav.sourceMessage == message else { return }
                             proxy.scrollTo(message, anchor: .top)
                             nav.sourceMessage = nil
                         }
@@ -213,6 +216,7 @@ private struct ReaderToolbar: ToolbarContent {
                 reply
             #endif
             Menu {
+                ChatButton()
                 ConversationActions(row: row)
             } label: {
                 Label("More Actions", systemImage: "ellipsis.circle")
@@ -336,6 +340,8 @@ private struct MessageView: View {
                     ReplyButton(id: id, message: message, mode: .reply)
                     ReplyButton(id: id, message: message, mode: .replyAll)
                     ReplyButton(id: id, message: message, mode: .forward)
+                    ChatButton(context: .email(
+                        TodoSource(account: id.account, key: id.key, message: message.id), title: message.subject))
                 } label: {
                     Label("Message Actions", systemImage: "ellipsis").mailTapTarget()
                 }

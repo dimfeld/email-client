@@ -14,7 +14,12 @@ export type ChatAction = {
   /** The page for a note or to-do. */
   href?: string;
 };
-export type ChatReference = { id: number; href: string };
+export type ChatReference = {
+  id: number;
+  href: string;
+  /** Stable navigation identifiers for the Apple client. */
+  target?: { account: string; key: string; message: string };
+};
 export type ChatAnswer = {
   answer: string;
   sources: ChatSource[];

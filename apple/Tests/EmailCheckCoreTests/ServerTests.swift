@@ -60,6 +60,7 @@
         }
         try await checkOrganizer(box, api: api, thread: thread, latest: latest, cacheURL: disk.url)
         try await checkSharedDrafts(api: api, thread: thread, latest: latest)
+        try await checkChat(api: api, thread: thread, latest: latest)
         let attachment = try #require(latest.attachments.first)
         let bytes = try await box.attachment(attachment, message: latest.id, in: thread.id)
         #expect(String(decoding: bytes, as: UTF8.self) == "Paper weight: 120 g/sq m.")
@@ -107,6 +108,34 @@
         #expect(offline.offline)
         #expect(try await offline.attachment(attachment, message: latest.id, in: thread.id) == bytes)
         #expect(try await offline.cache.search("woodcut", account: nil).first?.id == cover.id)
+    }
+
+    @MainActor
+    private func checkChat(api: ServerAPI, thread: MailThread, latest: Message) async throws {
+        let disk = TemporaryCache()
+        let cache = try MailCache(url: disk.url, serverId: api.serverId)
+        let box = try await Mailbox(cache: cache, service: api)
+        let chat = EmailChat()
+        let source = TodoSource(account: thread.id.account, key: thread.id.key, message: latest.id)
+        chat.reset(account: source.account, context: .email(source, title: latest.subject))
+        chat.question = "Draft a reply"
+        chat.ask(in: box)
+        try await waitForSync { !chat.busy }
+        #expect(chat.issue == nil)
+        let turn = try #require(chat.turns.first)
+        #expect(turn.progress.count == 1 && turn.progress.first?.done == true)
+        let citation = try #require(turn.result.sources.first)
+        #expect(turn.result.target(citation.id, account: source.account) == source)
+        try await waitForSync { box.state.info.lastSync != nil && !box.busy }
+        try await box.openSource(source)
+        #expect(try await cache.thread(source.thread)?.messages.last?.id == source.message)
+        let id = try #require(turn.result.actions.first?.draftID)
+        let editable = try await box.openSharedDraft(id, account: chat.account)
+        #expect(editable.id == id && editable.source == latest.id && editable.mode == .reply)
+        #expect(editable.text.contains("Thank you for sending this."))
+        #expect(editable.html?.contains("<blockquote>") == true)
+        #expect(try await api.openDraft(id, account: nil).status == .draft)
+        try await box.discardSharedDraft(id, version: try #require(editable.version))
     }
 
     @MainActor

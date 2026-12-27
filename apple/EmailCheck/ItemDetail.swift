@@ -121,6 +121,11 @@ private struct EditorFrame<Item: OrganizerItem, Content: View>: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .navigationTitle(title)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                ChatButton().disabled(editor.saving || editor.dirty || editor.conflict)
+            }
+        }
         .onChange(of: latest, initial: true) { _, value in editor.receive(value) }
         .onChange(of: scenePhase) { if scenePhase != .active { editor.flush(in: box) } }
         .onDisappear { editor.flush(in: box) }

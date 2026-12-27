@@ -73,6 +73,14 @@ With a hardware keyboard, use these shortcuts in the mail view. Text fields keep
 
 Command-N also opens the composer. On iPhone and iPad, swipe a row for common actions. The conversation menu includes pinning and snooze controls.
 
+## Chat with email
+
+Select **Chat with Email** in the mail, notes or to-do list. Use **Ask About This Message** in a message menu to select an earlier message. Check the account and the item above the conversation. You can remove the item before your first question. Changing the account starts a new chat.
+
+Ask a question or select **Triage Inbox**. You can ask follow-up questions. **Stop** cancels the request. Changes that already completed stay in effect. Select **New Chat** to clear the conversation. The app keeps completed turns in window memory only. Chat needs a connection and the server's OpenAI key. OpenAI and, if configured, Jev receive relevant content.
+
+Select a citation to open the source message. The agent can change mail, notes and to-dos at your request. Select **Review reply draft** to check a proposed reply and its files in the composer. Only you can confirm delivery. In the sample mailbox, select a message and enter **Draft a reply** to try this with a simulated response.
+
 ## Use the organizer
 
 Select **To-dos**, **Notes**, **Calendar** or **Contacts** in the sidebar. On iPhone, go back from the message list to show the sidebar. On Mac and iPad, select an item to see its details beside the list.
@@ -121,6 +129,7 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 | ---------------------------- | ----------------------------------------------------------------------- |
 | `manifest`                   | Return accounts, categories, thread versions and the organizer version. |
 | `changes`                    | Stream change notices to active clients.                                |
+| `chat`                       | Stream chat progress, text, verified references and actions as NDJSON.  |
 | `threads`                    | Return up to 25 changed conversations in one request.                   |
 | `list`                       | Page through a mailbox or search server mail.                           |
 | `domains`                    | Return mail domains for search suggestions in the selected account.     |

@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { getAttachmentRecord } from '../attachment-store';
 import { AttachmentUnavailableError, readAttachmentContent } from '../attachments';
 import { CalendarResponseError } from '../calendar-response';
+import { chatResponse } from '../chat-response';
+import type { ChatDependencies } from '../email-chat';
 import { DraftError } from '../composer';
 import { getDatabase, getEmailActionTarget } from '../db';
 import { listSearchDomains, SearchQueryError } from '../email-search';
@@ -62,6 +64,7 @@ const attachmentInput = z.object({
 });
 
 type Dependencies = {
+  chat?: ChatDependencies;
   database?: DatabaseSync;
   token?: string;
   google?: typeof googleApiRequest;
@@ -104,6 +107,12 @@ export async function handleNativeRequest(
         'The server database has changed. Disconnect and check the server address.'
       );
     switch (operation) {
+      case 'chat':
+        return chatResponse(db, data, request.signal, {
+          ...deps.chat,
+          google: deps.google,
+          nativeReferences: true,
+        });
       case 'changes':
         return createStateEvents(request.signal);
       case 'apple-push':

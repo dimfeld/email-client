@@ -37,6 +37,8 @@ struct OrganizerList: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if (kind == .notes && (compact || nav.notes.selected == nil))
+                    || (kind == .todos && (compact || nav.todos.selected == nil)) { ChatButton() }
                 if (kind == .calendar || kind == .contacts) && box.state.info.accounts.count > 1 {
                     AccountMenu().labelStyle(.iconOnly)
                 }

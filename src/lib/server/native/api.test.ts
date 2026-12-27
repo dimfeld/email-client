@@ -102,6 +102,7 @@ it('disables the API by default, authenticates before reading mail and binds ope
   for (const operation of [
     'manifest',
     'changes',
+    'chat',
     'threads',
     'library',
     'organizer',

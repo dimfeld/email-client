@@ -17,7 +17,8 @@ const categoryInput = z
 export function createPimChatTools(
   database: DatabaseSync,
   actions: ChatAction[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requireSource?: (id: number) => void
 ) {
   const categoryName = (id: number | null) =>
     id === null ? null : (listPimCategories(database).find((item) => item.id === id)?.name ?? null);
@@ -141,6 +142,7 @@ export function createPimChatTools(
       }),
       execute: async ({ title, description, category, dueDate, dueTime, sourceEmailId }) => {
         signal?.throwIfAborted();
+        if (sourceEmailId != null) requireSource?.(sourceEmailId);
         const todo = createTodo(database, {
           title,
           description,

@@ -125,6 +125,7 @@ struct ConversationList: View {
                         AccountMenu().labelStyle(.iconOnly)
                     }
                 #endif
+                ChatButton()
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await box.refresh() } }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(box.busy || box.state.info.workOffline)
