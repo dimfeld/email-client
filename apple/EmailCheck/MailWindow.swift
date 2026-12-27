@@ -226,7 +226,7 @@ final class MailNavigation {
 
     private func mailActionFeedback(_ action: MailAction) {
         #if os(iOS)
-            if action == .archive || action == .snooze {
+            if action == .archive || action == .delete || action == .snooze {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
         #endif
