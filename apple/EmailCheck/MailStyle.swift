@@ -4,7 +4,18 @@ import SwiftUI
 struct SenderAvatar: View {
     let name: String
     var unread = false
+    var large = false
     @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = 35
+    @Environment(\.backgroundProminence) private var prominence
+
+    private var font: Font {
+        if large { return .title }
+        #if os(macOS)
+            return .callout
+        #else
+            return .caption
+        #endif
+    }
 
     private var initials: String {
         let display = String(name.prefix { $0 != "@" })
@@ -19,14 +30,17 @@ struct SenderAvatar: View {
     }
 
     var body: some View {
+        let size = min(diameter, 50) * (large ? 2 : 1)
+        let color = prominence == .increased ? Color.primary : tint
         Text(initials)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(tint)
-            .frame(width: min(diameter, 50), height: min(diameter, 50))
-            .background(tint.opacity(0.13), in: Circle())
+            .font(font.weight(.semibold))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundStyle(.primary)
+            .frame(width: size, height: size)
+            .background(color.opacity(0.18), in: Circle())
             .overlay(alignment: .topTrailing) {
                 if unread {
-                    Circle().fill(Color.accentColor)
+                    Circle().fill(prominence == .increased ? Color.primary : Color.accentColor)
                         .frame(width: 9, height: 9)
                         .overlay { Circle().stroke(.background, lineWidth: 2) }
                 }

@@ -81,8 +81,7 @@ struct ContactDetail: View {
         ScrollView {
             VStack(spacing: 22) {
                 VStack(spacing: 8) {
-                    SenderAvatar(name: person.name)
-                        .scaleEffect(2).padding(24)
+                    SenderAvatar(name: person.name, large: true).padding(7)
                     Text(person.name).font(.title.bold()).multilineTextAlignment(.center)
                     if let company = person.organization, !company.isEmpty, company != person.name {
                         Text(company).font(.title3).foregroundStyle(.secondary)

@@ -740,12 +740,19 @@ struct SyncBar: View {
                     }.mailTapTarget()
                 }
                 .accessibilityHint("Opens settings and sync details")
+                .help("Settings and Sync Details")
                 .lineLimit(1)
                 .foregroundStyle(.secondary)
-                Spacer()
+                Spacer(minLength: 0)
                 if nav.folder != nil {
-                    MailScheduleButton()
-                        .labelStyle(.iconOnly)
+                    #if os(macOS)
+                        ViewThatFits(in: .horizontal) {
+                            MailScheduleButton().labelStyle(.titleAndIcon)
+                            MailScheduleButton().labelStyle(.iconOnly)
+                        }
+                    #else
+                        MailScheduleButton().labelStyle(.iconOnly)
+                    #endif
                 }
                 if !box.state.pending.isEmpty {
                     Button {
@@ -761,6 +768,7 @@ struct SyncBar: View {
                         .foregroundStyle(needsReview ? Color.orange : Color.accentColor)
                         .mailTapTarget()
                     }
+                    .help("Pending Changes")
                 } else if !box.state.drafts.isEmpty {
                     Button {
                         nav.panel = .drafts
@@ -770,6 +778,7 @@ struct SyncBar: View {
                             .accessibilityValue("\(box.state.drafts.count)")
                             .mailTapTarget()
                     }
+                    .help("Drafts and Outbox")
                 }
                 #if os(iOS)
                     if nav.organizer == nil || nav.organizer == .contacts {

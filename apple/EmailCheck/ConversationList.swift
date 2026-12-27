@@ -74,7 +74,11 @@ struct ConversationList: View {
                 }
                 ForEach(rows) { row in
                     conversation(row)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 12))
+                    #if os(macOS)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 6, bottom: 8, trailing: 6))
+                    #else
+                        .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 12))
+                    #endif
                     .accessibilityIdentifier("thread." + row.id.key)
                     .contextMenu {
                         if !nav.selection.active { ConversationActions(row: row) }
@@ -176,10 +180,12 @@ struct ConversationList: View {
                     ChatButton()
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await box.refresh() } }
                         .keyboardShortcut("r", modifiers: .command)
+                        .help("Refresh (⌘R)")
                         .disabled(box.busy || box.state.info.workOffline)
                     #if os(macOS)
                         Button("Compose", systemImage: "square.and.pencil") { nav.compose(in: box) }
                             .keyboardShortcut("n", modifiers: .command)
+                            .help("Compose (⌘N)")
                             .disabled(box.state.info.accounts.isEmpty)
                             .accessibilityIdentifier("compose")
                     #endif
@@ -432,12 +438,23 @@ private struct SelectionBar: View {
 
 private struct ConversationRow: View {
     @Environment(Mailbox.self) private var box
+    @Environment(MailNavigation.self) private var nav
+    @Environment(\.backgroundProminence) private var prominence
     @Environment(\.dynamicTypeSize) private var typeSize
     let row: ThreadSummary
     let showRecipient: Bool
 
+    #if os(macOS)
+        private let subjectFont = Font.body
+        private let previewFont = Font.callout
+    #else
+        private let subjectFont = Font.subheadline
+        private let previewFont = Font.subheadline
+    #endif
+
     var body: some View {
-        let name = Message.name(showRecipient ? row.to : row.from)
+        let address = showRecipient ? row.to : row.from
+        let name = showRecipient && address.isEmpty ? "Unknown recipient" : Message.name(address)
         let large = typeSize.isAccessibilitySize
         let details =
             large
@@ -457,18 +474,21 @@ private struct ConversationRow: View {
                     Text(showRecipient ? "To \(name)" : name)
                         .font(.headline).fontWeight(row.unread ? .bold : .medium)
                         .lineLimit(large ? 2 : 1)
+                        .help(address)
                     if row.messageCount > 1 {
                         Text("\(row.messageCount)").font(.caption).foregroundStyle(.secondary)
+                            .fixedSize()
                             .accessibilityLabel("\(row.messageCount) messages")
                     }
                     Spacer(minLength: 2)
                     if !large { indicators }
                 }
                 if large { indicators }
-                Text(row.subject).font(.subheadline).fontWeight(row.unread ? .semibold : .regular)
+                Text(row.subject).font(subjectFont).fontWeight(row.unread ? .semibold : .regular)
                     .lineLimit(large ? 3 : 1)
+                    .help(row.subject)
                 if !row.snippet.isEmpty {
-                    Text(row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(row.snippet).font(previewFont).foregroundStyle(.secondary).lineLimit(1)
                 }
                 details {
                     if let wake = row.wakeDate {
@@ -477,12 +497,15 @@ private struct ConversationRow: View {
                     } else if let category = box.state.info.categories.first(where: { $0.id == row.category })
                     {
                         HStack(spacing: 4) {
-                            if row.important { Image(systemName: "exclamationmark.circle.fill") }
+                            if row.important {
+                                Image(systemName: "exclamationmark.circle.fill").accessibilityLabel("Important")
+                            }
                             Text(category.name)
-                        }.foregroundStyle(row.important ? Color.accentColor : Color.secondary)
+                        }
+                        .foregroundStyle(row.important ? importantColor : Color.secondary)
                     }
                     if !large { Spacer(minLength: 0) }
-                    if box.state.info.accounts.count > 1,
+                    if nav.account == nil, box.state.info.accounts.count > 1,
                         let account = box.state.info.accounts.first(where: { $0.email == row.id.account })
                     {
                         Text(account.label(in: box.state.info.accounts))
@@ -490,6 +513,7 @@ private struct ConversationRow: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                            .help(account.email)
                     }
                 }
                 .padding(.top, 2)
@@ -499,6 +523,10 @@ private struct ConversationRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(row.unread ? "Unread" : "Read")
+    }
+
+    private var importantColor: Color {
+        prominence == .increased ? .primary : .accentColor
     }
 
     private var indicators: some View {
@@ -512,7 +540,7 @@ private struct ConversationRow: View {
             if row.starred {
                 Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("Starred")
             }
-            Text(timestamp).fixedSize()
+            Text(timestamp).fixedSize().help(row.date.formatted(date: .complete, time: .shortened))
         }
         .font(.caption).foregroundStyle(.secondary)
     }
@@ -522,6 +550,9 @@ private struct ConversationRow: View {
             return row.date.formatted(date: .omitted, time: .shortened)
         }
         if Calendar.current.isDateInYesterday(row.date) { return "Yesterday" }
+        if !Calendar.current.isDate(row.date, equalTo: .now, toGranularity: .year) {
+            return row.date.formatted(date: .numeric, time: .omitted)
+        }
         return row.date.formatted(.dateTime.month(.abbreviated).day())
     }
 }

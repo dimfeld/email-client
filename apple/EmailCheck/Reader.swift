@@ -27,7 +27,10 @@ struct Reader: View {
                                     .font(.title2.bold())
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
-                                Text(row.id.account).font(.callout).foregroundStyle(.secondary)
+                                Label(row.id.account, systemImage: "person.crop.circle")
+                                    .font(.callout).foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .accessibilityLabel("Account \(row.id.account)")
                             }
                             if box.state.info.pinned.contains(row.id) {
                                 OfflineFiles(thread: thread)
@@ -50,7 +53,9 @@ struct Reader: View {
                                         count == 1 ? "1 earlier message" : "\(count) earlier messages",
                                         systemImage: showHistory ? "chevron.down" : "chevron.right"
                                     )
-                                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .help(showHistory ? "Hide Earlier Messages" : "Show Earlier Messages")
                                 if showHistory {
                                     ForEach(thread.messages.dropLast()) { message in
                                         Divider()
@@ -213,6 +218,7 @@ private struct ReaderToolbar: ToolbarContent {
             #if os(macOS)
                 star
                 archive
+                ChangeButton(action: .delete, row: row)
                 reply
             #else
                 if !nav.schedulePresentation.wide { MailScheduleButton() }
@@ -226,6 +232,7 @@ private struct ReaderToolbar: ToolbarContent {
             } label: {
                 Label("More Actions", systemImage: "ellipsis.circle")
             }
+            .help("More Actions")
         }
         #if os(iOS)
             ToolbarItemGroup(placement: .bottomBar) {
@@ -328,13 +335,29 @@ private struct MessageView: View {
                                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
-                            Text(message.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption).foregroundStyle(.secondary)
+                            let date = message.date.formatted(date: .abbreviated, time: .shortened)
+                            ViewThatFits(in: .horizontal) {
+                                Text(date).fixedSize()
+                                Text(message.date.formatted(date: .numeric, time: .shortened))
+                            }
+                            .font(.callout).foregroundStyle(.secondary)
+                            .accessibilityLabel(date)
                         }
                         Spacer(minLength: 4)
                     }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help("\(message.from)\n\(message.date.formatted(date: .complete, time: .shortened))")
+                .accessibilityHint(expanded ? "Collapse Message" : "Expand Message")
+                #if os(macOS)
+                    if expanded {
+                        Button(showAddresses ? "Hide Details" : "Details") { showAddresses.toggle() }
+                            .font(.callout)
+                            .buttonStyle(.link)
+                            .fixedSize()
+                            .help(showAddresses ? "Hide Addresses" : "Show Addresses")
+                    }
+                #endif
                 Menu {
                     Button(
                         showAddresses ? "Hide Addresses" : "Show Addresses", systemImage: "person.crop.circle"
@@ -353,20 +376,25 @@ private struct MessageView: View {
                         }
                     }
                 } label: {
-                    Label("Message Actions", systemImage: "ellipsis").mailTapTarget()
+                    Label("Message Actions", systemImage: "ellipsis.circle").mailTapTarget()
                 }
                 .labelStyle(.iconOnly)
                 .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .help("Message Actions")
                 .fixedSize()
             }
             if expanded {
                 if showAddresses {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("From  \(message.from)")
-                        Text("To  \(message.to)")
-                        if !message.cc.isEmpty { Text("Cc  \(message.cc)") }
+                    Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 6) {
+                        address("From", message.from)
+                        address("To", message.to)
+                        address("Cc", message.cc)
                     }
-                    .textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
+                    .font(.callout)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
                 }
                 if !message.isSent {
                     ClassificationDetails(message: message)
@@ -404,6 +432,15 @@ private struct MessageView: View {
             } else {
                 Text(message.snippet.isEmpty ? message.body : message.snippet)
                     .lineLimit(1).foregroundStyle(.secondary).font(.callout)
+            }
+        }
+    }
+
+    @ViewBuilder private func address(_ label: String, _ value: String) -> some View {
+        if !value.isEmpty {
+            GridRow {
+                Text(label).foregroundStyle(.secondary).fixedSize()
+                Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
