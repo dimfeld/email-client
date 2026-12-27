@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import { simpleParser } from 'mailparser';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +16,15 @@ import {
   upsertAccount,
   upsertEmails,
 } from '../db';
-import { getDraft, sendNextDraft } from '../composer';
+import {
+  addDraftAttachment,
+  createDraft,
+  getDraft,
+  queueDraft,
+  saveDraft,
+  sendNextDraft,
+  undoQueuedDraft,
+} from '../composer';
 import type { googleApiRequest } from '../google-api';
 import { createNote } from '../notes';
 import { createTodo } from '../todos';
@@ -103,6 +112,7 @@ it('disables the API by default, authenticates before reading mail and binds ope
     'domains',
     'change',
     'submit',
+    'drafts',
     'delivery',
     'undo',
   ]) {
@@ -406,6 +416,196 @@ const message = {
   subject: 'Re: Owner approval',
   text: 'Thank you <team>',
 };
+
+it('edits a web reply in place, round-trips files, and protects newer web changes', async () => {
+  const sourceEmailId = getEmailRowId(db, account, original.id)!;
+  const draft = await createDraft(db, { mode: 'reply', sourceEmailId });
+  const rich = saveDraft(db, draft.id, draft.version, {
+    ...draft,
+    html: '<p><strong>Blue</strong></p>',
+    text: 'Blue',
+  });
+  const first = addDraftAttachment(
+    db,
+    draft.id,
+    rich.version,
+    'spec.txt',
+    'text/plain',
+    Buffer.from('spec')
+  );
+  const empty = await (await api('drafts', { action: 'list', account: second })).json();
+  expect(empty.drafts).toEqual([]);
+  const list = await (await api('drafts', { action: 'list', account })).json();
+  expect(list.drafts[0]).toMatchObject({
+    id: draft.id,
+    account,
+    version: first.version,
+    fileCount: 1,
+  });
+  expect(list.drafts[0].html).toBeUndefined();
+  const open = { action: 'open', id: draft.id, account };
+  expect((await api('drafts', { ...open, account: second })).status).toBe(404);
+  const { mail } = await (await api('drafts', open)).json();
+  expect(mail).toMatchObject({
+    account,
+    mode: 'reply',
+    source: original.id,
+    text: 'Blue',
+    html: rich.html,
+  });
+  expect(mail.files[0]).toMatchObject({ onServer: true, size: 4, filename: 'spec.txt' });
+  const file = { action: 'file', id: draft.id, version: mail.version, file: mail.files[0].id };
+  expect(await (await api('drafts', file)).json()).toEqual({
+    data: Buffer.from('spec').toString('base64'),
+  });
+  expect((await api('drafts', { ...file, file: randomUUID() })).status).toBe(404);
+  const upload = { id: randomUUID(), filename: 'proof.txt', mimeType: 'text/plain', data: 'SGk=' };
+  const edit = {
+    action: 'save',
+    requestId: randomUUID(),
+    mail: {
+      ...mail,
+      files: [...mail.files, upload],
+      text: 'Blue proof',
+      html: '<p><strong>Blue</strong> proof</p><script>bad()</script>',
+    },
+  };
+  for (const invalid of [
+    { source: 'wrong' },
+    { account: second },
+    { files: [...mail.files, ...mail.files] },
+    { files: [upload, { id: randomUUID(), onServer: true }] },
+    { files: [{ ...upload, data: undefined }] },
+  ]) {
+    expect((await api('drafts', { ...edit, mail: { ...edit.mail, ...invalid } })).ok).toBe(false);
+    expect(getDraft(db, draft.id)).toEqual(first);
+  }
+  const saved = await (await api('drafts', edit)).json();
+  expect(await (await api('drafts', edit)).json()).toEqual(saved);
+  expect(saved.mail.html).toBe('<p><strong>Blue</strong> proof</p>');
+  expect(saved.mail.files.map((item: { id: string }) => item.id)).toEqual([
+    mail.files[0].id,
+    upload.id,
+  ]);
+  expect((await api('drafts', file)).status).toBe(409);
+  expect(
+    (await api('drafts', { action: 'discard', id: mail.id, version: mail.version })).status
+  ).toBe(409);
+  const web = getDraft(db, mail.id);
+  expect(web.sourceEmailId).toBe(sourceEmailId);
+  const queued = await queueDraft(db, mail.id, web.version, 10);
+  const raw = db.prepare('SELECT raw_message FROM email_drafts WHERE id = ?').get(mail.id)!;
+  const mime = await simpleParser(Buffer.from(raw.raw_message as Uint8Array));
+  expect(mime.html).toContain(saved.mail.html);
+  expect(mime.text).toContain('Blue proof');
+  expect(mime.inReplyTo).toBe('<message@example.com>');
+  expect(mime.attachments.map((item) => item.content.toString())).toEqual(['spec', 'Hi']);
+  expect((await api('drafts', edit)).status).toBe(409);
+  expect(getDraft(db, mail.id)).toEqual(queued);
+  const undone = undoQueuedDraft(db, mail.id);
+  const newer = saveDraft(db, mail.id, undone.version, { ...undone, subject: 'Changed on web' });
+  expect((await api('drafts', { ...edit, requestId: randomUUID(), mail: saved.mail })).status).toBe(
+    409
+  );
+  expect(getDraft(db, mail.id)).toEqual(newer);
+  const update = {
+    ...edit,
+    requestId: randomUUID(),
+    mail: { ...saved.mail, version: newer.version, files: [saved.mail.files[1]] },
+  };
+  const updated = await (await api('drafts', update)).json();
+  expect(updated.mail.files).toHaveLength(1);
+  expect(
+    (await api('drafts', { action: 'discard', id: mail.id, version: updated.mail.version })).ok
+  ).toBeTrue();
+  expect((await api('drafts', open)).status).toBe(404);
+  expect(db.prepare('SELECT count(*) AS n FROM draft_attachments').get()!.n).toBe(0);
+});
+
+it('shares a native draft once, guards queue and undo by version, and protects uncertain delivery', async () => {
+  const mail = { ...message, id: randomUUID(), html: '<p><i>Thank you</i></p>' };
+  const save = { action: 'save', requestId: randomUUID(), mail };
+  const saved = await (await api('drafts', save)).json();
+  expect(saved.mail.html).toBe(mail.html);
+  expect(await (await api('drafts', save)).json()).toEqual(saved);
+  const queue = {
+    action: 'queue',
+    id: mail.id,
+    version: saved.mail.version,
+    confirmed: true,
+    requestId: randomUUID(),
+  };
+  expect((await api('drafts', { ...queue, confirmed: false })).status).toBe(400);
+  const queued = await (await api('drafts', queue)).json();
+  expect(queued.status).toBe('queued');
+  expect(await (await api('drafts', queue)).json()).toEqual(queued);
+  expect((await api('drafts', { ...queue, requestId: randomUUID() })).status).toBe(409);
+  expect(
+    (await api('drafts', { action: 'undo', id: mail.id, version: queue.version })).status
+  ).toBe(409);
+  expect(
+    (await api('drafts', { action: 'undo', id: mail.id, version: queued.version })).ok
+  ).toBeTrue();
+  expect((await (await api('drafts', queue)).json()).status).toBe('draft');
+  const again = { ...queue, requestId: randomUUID(), version: getDraft(db, mail.id).version };
+  const next = await (await api('drafts', again)).json();
+  await sendNextDraft(db, google, next.sendAt + 1);
+  const unknown = getDraft(db, mail.id);
+  expect(unknown.status).toBe('uncertain');
+  expect((await (await api('drafts', again)).json()).status).toBe('uncertain');
+  const target = { id: mail.id, version: unknown.version };
+  expect((await api('drafts', { ...target, action: 'recover' })).status).toBe(400);
+  expect((await api('drafts', { ...target, action: 'check' })).status).toBe(400);
+  expect((await api('drafts', { ...target, action: 'recover', checkedSent: true })).ok).toBeTrue();
+  expect(getDraft(db, mail.id).status).toBe('draft');
+  expect(calls.filter((url) => url.endsWith('/send'))).toHaveLength(1);
+});
+
+it('applies HTML sanitization and the plain fallback to local sends', async () => {
+  const input = {
+    ...message,
+    id: randomUUID(),
+    html: '<ol><li>Thanks</li></ol><script>bad()</script>',
+  };
+  expect((await api('submit', input)).ok).toBeTrue();
+  const draft = getDraft(db, input.id);
+  expect(draft.text).toBe(message.text);
+  expect(draft.html).toBe('<ol><li>Thanks</li></ol>');
+});
+
+it('queues exactly one send when both editors confirm the same version', async () => {
+  const input = { ...message, id: randomUUID(), html: '<p>Review</p>' };
+  const { mail } = await (
+    await api('drafts', { action: 'save', requestId: randomUUID(), mail: input })
+  ).json();
+  const queue = {
+    action: 'queue',
+    id: mail.id,
+    version: mail.version,
+    requestId: randomUUID(),
+    confirmed: true,
+  };
+  const [web, native] = await Promise.allSettled([
+    queueDraft(db, mail.id, mail.version, 10),
+    api('drafts', queue),
+  ]);
+  expect(native.status).toBe('fulfilled');
+  const nativeWon = native.status === 'fulfilled' && native.value.ok;
+  expect(nativeWon).toBe(web.status === 'rejected');
+  const queued = getDraft(db, mail.id);
+  expect(queued.status).toBe('queued');
+  expect(queued.version).toBe(mail.version + 1);
+  const send = (async (_account, url) => {
+    calls.push(url);
+    return { id: 'sent' };
+  }) as typeof googleApiRequest;
+  await sendNextDraft(db, send, queued.sendAt! + 1);
+  await api('drafts', queue);
+  expect(await sendNextDraft(db, send, queued.sendAt! + 2)).toBeFalse();
+  expect(getDraft(db, mail.id).status).toBe('sent');
+  expect(calls).toHaveLength(1);
+});
+
 it('queues a send once, supports undo, and never resends on replay', async () => {
   const input = { ...message, id: randomUUID() };
   const submitted = await (await api('submit', input)).json();

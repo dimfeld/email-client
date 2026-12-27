@@ -307,3 +307,30 @@ import Testing
     mail.files = Array(repeating: valid, count: OutgoingFile.countLimit + 1)
     await #expect(throws: MailError.attachmentLimit) { try await cache.saveDraft(mail, send: true) }
 }
+
+@Test func sharedDraftSavesAndDeliveryKeepSeparateIdentitiesAcrossRestart() async throws {
+    let disk = TemporaryCache()
+    let cache = try disk.open()
+    var draft = OutgoingMail(account: primary, to: secondary)
+    draft.html = "<b>Draft</b>"
+    draft.text = "Draft"
+    draft.version = 7
+    try await cache.acceptShared(SharedDraft(mail: draft, status: .draft, sendAt: nil))
+    draft.subject = "Review"
+    try await cache.saveDraft(draft, send: true)
+    let original = try #require(await cache.state.drafts.first)
+    let saveID = try #require(original.saveID)
+    let queueID = try #require(original.queueID)
+    #expect(saveID != queueID)
+    #expect(try await cache.claim(draft.id) == draft)
+    let saving = try disk.open()
+    #expect(await saving.state.drafts.first?.saveID == saveID)
+    draft.version = 8
+    try await saving.acceptShared(SharedDraft(mail: draft, status: .draft, sendAt: nil), saving: saveID)
+    let sending = try disk.open()
+    let retry = try #require(await sending.state.drafts.first)
+    #expect(retry.saveID == nil && retry.queueID == queueID)
+    #expect(retry.status == .submitting && retry.mail.version == 8)
+    #expect(try await sending.claim(draft.id) == draft)
+    await #expect(throws: MailError.busy) { try await sending.saveDraft(draft, send: false) }
+}

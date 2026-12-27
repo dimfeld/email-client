@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -11,13 +12,15 @@ struct ComposerView: View {
     @State private var choosingFiles = false
     @State private var importing = false
     @State private var saved = false
+    @State private var editor = MessageEditor()
+    @State private var preview: URL?
     @FocusState private var focused: Field?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(Mailbox.self) private var box
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
-    private enum Field { case to, cc, bcc, subject, text }
+    private enum Field { case to, cc, bcc, subject }
 
     init(mail: OutgoingMail) {
         _mail = State(initialValue: mail)
@@ -50,7 +53,7 @@ struct ComposerView: View {
             let total = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
             lines.append("\(files.count) \(files.count == 1 ? "file" : "files") · \(total)")
         }
-        if mail.mode == .forward { lines.append("The server includes the original attachments.") }
+        if mail.mode == .forward && mail.version == nil { lines.append("The server includes the original attachments.") }
         if box.offline { lines.append("The app submits this message when it connects.") }
         lines.append("You have 10 seconds to undo after the server queues it.")
         return lines.joined(separator: "\n")
@@ -78,11 +81,18 @@ struct ComposerView: View {
                     }
                     .buttonStyle(.borderless)
                     Spacer()
-                    ViewThatFits(in: .horizontal) {
-                        Text(saved ? "Saved on this device" : "Local draft")
-                        Text(saved ? "Saved" : "Draft")
+                    Text(saveLabel).font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                    Menu {
+                        Button("Save to Server", systemImage: "icloud.and.arrow.up") { share() }
+                            .disabled(box.offline || (mail.version == nil && mail.isEmpty))
+                        if mail.version != nil {
+                            Button("Close and Keep Edits on Device") { close(send: false, localOnly: true) }
+                        }
+                    } label: {
+                        Image(systemName: "icloud.and.arrow.up").mailTapTarget()
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Save Options").help("Save to Server")
                     if importing {
                         ProgressView().controlSize(.small)
                     } else {
@@ -118,7 +128,7 @@ struct ComposerView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send", systemImage: "paperplane.fill") { confirmSend = true }
                         .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(!mail.hasRecipient || mail.account.isEmpty)
+                        .disabled(!mail.hasRecipient || mail.account.isEmpty || !editor.ready)
                         .accessibilityIdentifier("send")
                 }
             }
@@ -146,23 +156,29 @@ struct ComposerView: View {
                 Text(confirmation)
             }
             .confirmationDialog(
-                "Discard this local draft?", isPresented: $confirmDiscard, titleVisibility: .visible
+                mail.version == nil ? "Discard this local draft?" : "Remove this draft?",
+                isPresented: $confirmDiscard, titleVisibility: .visible
             ) {
-                Button("Discard", role: .destructive) {
-                    closing = true
-                    Task {
-                        if let existing = box.state.drafts.first(where: { $0.id == mail.id }) {
-                            await box.discardDraft(existing)
-                        }
-                        dismiss()
-                    }
+                if let version = mail.version {
+                    Button("Discard on Server and Device", role: .destructive) { discard(version) }
+                        .disabled(box.offline)
                 }
+                Button(mail.version == nil ? "Discard" : "Discard Local Edits Only", role: .destructive) {
+                    discard(nil)
+                }
+            }
+            .quickLookPreview($preview)
+            .onChange(of: preview) { old, value in
+                if value == nil, let old { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
             }
             .issueAlert($issue)
         }
         .interactiveDismissDisabled()
-        .panelSize(width: 610, height: 540)
-        .onAppear { focused = mail.to.isEmpty ? .to : .text }
+        .panelSize(width: 650, height: 600)
+        .onAppear { if mail.to.isEmpty { focused = .to } }
+        .onChange(of: editor.ready) { _, ready in
+            if ready && focused == nil && !mail.to.isEmpty { editor.focus() }
+        }
         .task(id: mail) {
             saved = false
             do {
@@ -238,28 +254,20 @@ struct ComposerView: View {
             Divider()
             TextField("Subject", text: $mail.subject)
                 .font(.headline).focused($focused, equals: .subject)
-                .onSubmit { focused = .text }
+                .onSubmit { focused = nil; editor.focus() }
                 .accessibilityIdentifier("subject")
             Divider()
             if let files = mail.files, !files.isEmpty {
-                FileStrip(files: files) { id in
+                FileStrip(files: files, open: openFile) { id in
                     mail.files?.removeAll { $0.id == id }
                     Task { await autosave() }
                 }
             }
-            if mail.mode == .forward {
+            if mail.mode == .forward && mail.version == nil {
                 Label("The server includes the original attachments.", systemImage: "paperclip")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            TextEditor(text: $mail.text)
-                .font(.body)
-                .focused($focused, equals: .text)
-                #if os(iOS)
-                    .scrollDisabled(true)
-                    .frame(minHeight: 130)
-                #endif
-                .accessibilityLabel("Message")
-                .accessibilityIdentifier("messageText")
+            RichMessageEditor(editor: editor, mail: $mail)
         }
     }
 
@@ -309,11 +317,62 @@ struct ComposerView: View {
         } catch { if !closing { issue = error.localizedDescription } }
     }
 
-    private func close(send: Bool) {
+    private var saveLabel: String {
+        if mail.version != nil && saved {
+            let local = box.state.drafts.first { $0.id == mail.id }
+            if local?.hasLocalEdits == false { return "Saved on server" }
+            return box.offline ? "Edits on device" : "Save to server on close"
+        }
+        return saved ? "Saved on device" : mail.version == nil ? "Local draft" : "Shared draft"
+    }
+
+    private func openFile(_ file: OutgoingFile) {
+        Task {
+            do {
+                let bytes = try await box.draftFile(file, in: mail)
+                preview = try AppSession.preview(bytes, filename: file.filename)
+            } catch { issue = error.localizedDescription }
+        }
+    }
+
+    private func discard(_ version: Int?) {
         closing = true
         Task {
             do {
-                if !mail.isEmpty || box.state.drafts.contains(where: { $0.id == mail.id }) {
+                if let version {
+                    try await box.discardSharedDraft(mail.id, version: version)
+                } else if let existing = box.state.drafts.first(where: { $0.id == mail.id }) {
+                    await box.discardDraft(existing)
+                }
+                dismiss()
+            } catch {
+                issue = error.localizedDescription
+                closing = false
+            }
+        }
+    }
+
+    private func share() {
+        closing = true
+        Task {
+            defer { closing = false }
+            do {
+                try await editor.flush()
+                mail = try await box.shareDraft(mail)
+                saved = true
+            } catch { issue = error.localizedDescription }
+        }
+    }
+
+    private func close(send: Bool, localOnly: Bool = false) {
+        guard !closing else { return }
+        closing = true
+        Task {
+            do {
+                try await editor.flush()
+                if mail.version != nil && !send && !box.offline && !localOnly {
+                    mail = try await box.shareDraft(mail)
+                } else if !mail.isEmpty || box.state.drafts.contains(where: { $0.id == mail.id }) {
                     try await box.save(mail, send: send)
                 }
                 dismiss()
@@ -327,6 +386,7 @@ struct ComposerView: View {
 
 private struct FileStrip: View {
     let files: [OutgoingFile]
+    let open: (OutgoingFile) -> Void
     let remove: (UUID) -> Void
 
     var body: some View {
@@ -334,14 +394,18 @@ private struct FileStrip: View {
             HStack {
                 ForEach(files) { file in
                     HStack(spacing: 9) {
-                        Image(systemName: "doc").foregroundStyle(Color.accentColor)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(file.filename).lineLimit(1).truncationMode(.middle)
-                            Text(
-                                ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file)
-                            )
-                            .font(.caption).foregroundStyle(.secondary)
+                        Button { open(file) } label: {
+                            HStack {
+                                Image(systemName: file.onServer == true ? "icloud" : "doc")
+                                    .foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(file.filename).lineLimit(1).truncationMode(.middle)
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                         }
+                        .buttonStyle(.plain)
                         .frame(maxWidth: 168, alignment: .leading)
                         Button {
                             remove(file.id)
@@ -360,78 +424,5 @@ private struct FileStrip: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-struct DraftsView: View {
-    @Environment(Mailbox.self) private var box
-    @Environment(\.dismiss) private var dismiss
-    @State private var editing: OutgoingMail?
-    @State private var remove: LocalDraft?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if box.state.drafts.isEmpty {
-                    ContentUnavailableView(
-                        "No Drafts", systemImage: "doc",
-                        description: Text("Messages you start on this device appear here."))
-                }
-                ForEach(box.state.drafts) { draft in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(draft.mail.subject.isEmpty ? "(No subject)" : draft.mail.subject)
-                                .font(.headline).lineLimit(1)
-                            Spacer()
-                            Text(draft.status.title).font(.caption)
-                        }
-                        HStack {
-                            Text(draft.mail.to).lineLimit(1)
-                            if let files = draft.mail.files, !files.isEmpty {
-                                Label("\(files.count)", systemImage: "paperclip").foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(draft.mail.account).font(.callout).foregroundStyle(.secondary)
-                        if let error = draft.error { Text(error).foregroundStyle(.orange) }
-                        if draft.status == .uncertain || draft.status == .failed {
-                            Text(
-                                "Check Gmail Sent and the web outbox before you try again. This app will not send another copy."
-                            )
-                            .foregroundStyle(.orange)
-                        }
-                        if draft.status == .draft {
-                            Text("Open Drafts in the web app to edit this message.")
-                        }
-                        HStack {
-                            if draft.canEdit {
-                                Button("Edit") { editing = draft.mail }
-                            }
-                            if draft.status == .waiting || draft.status == .queued {
-                                Button("Undo Send") { Task { await box.undoSend(draft) } }
-                            }
-                            if draft.canEdit || [.draft, .uncertain, .failed].contains(draft.status) {
-                                Button(draft.canEdit ? "Discard" : "Remove from List", role: .destructive) {
-                                    remove = draft
-                                }
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                    }.padding(.vertical, 6)
-                }
-            }
-            .navigationTitle("Drafts & Outbox")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .confirmationDialog(
-                "Remove the local copy?",
-                isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
-                titleVisibility: .visible, presenting: remove
-            ) { item in
-                Button("Remove", role: .destructive) { Task { await box.discardDraft(item) } }
-            }
-            .sheet(item: $editing) { mail in ComposerView(mail: mail) }
-        }
-        .panelSize()
     }
 }

@@ -25,6 +25,7 @@ import {
   threadId,
   undoSubmission,
 } from './actions';
+import { draftsInput, nativeDrafts } from './drafts';
 import { mailManifest, mailPage, readEvents, readLibrary, readThreads, snapshot } from './mail';
 import {
   changeInvitation,
@@ -161,6 +162,15 @@ export async function handleNativeRequest(
           // Only the app database uses the shared worker. Tests and the preview use their own database.
           if (!deps.database && command.action === 'snooze') snoozeWorker().wake();
         }
+      }
+      case 'drafts': {
+        const command = draftsInput.parse(data);
+        const result = await nativeDrafts(db, command, deps.google);
+        if (command.action === 'queue' && 'status' in result && result.status === 'queued') {
+          if (deps.wakeOutbox) deps.wakeOutbox();
+          else outboxWorker().wake();
+        }
+        return json(result);
       }
       case 'submit': {
         const delivery = await submitMail(db, submitInput.parse(data), deps.google);

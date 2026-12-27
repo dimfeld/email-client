@@ -242,7 +242,8 @@ export async function createDraft(
   database: DatabaseSync,
   input: { mode: ComposeMode; account?: string; sourceEmailId?: number; id?: string },
   request = googleApiRequest,
-  persist = true
+  persist = true,
+  initialize?: (draft: Draft) => void
 ): Promise<Draft> {
   const accounts = listAccounts(database);
   let source = input.sourceEmailId ? getEmail(database, input.sourceEmailId) : null;
@@ -352,6 +353,9 @@ export async function createDraft(
       database
         .prepare('INSERT INTO draft_attachments VALUES (?, ?, ?, ?, ?)')
         .run(randomUUID(), id, file.filename, file.contentType, file.content);
+    // A native editor can supply completed fields and files on its first save.
+    // Keep those changes and the creation receipt in the same transaction.
+    if (initialize) initialize(getDraft(database, id));
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');
@@ -616,9 +620,9 @@ export async function checkUncertainDraft(
   if (result.messages?.length)
     database
       .prepare(
-        "UPDATE email_drafts SET status = 'sent', sent_gmail_id = ?, error = NULL, raw_message = NULL WHERE id = ?"
+        "UPDATE email_drafts SET status = 'sent', sent_gmail_id = ?, error = NULL, raw_message = NULL WHERE id = ? AND status = 'uncertain' AND version = ?"
       )
-      .run(result.messages[0].id, id);
+      .run(result.messages[0].id, id, draft.version);
   else
     throw new DraftError(
       'No sent copy was found yet. Check Gmail Sent mail before choosing “Return to draft”. Search results can take time to update.'

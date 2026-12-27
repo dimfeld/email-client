@@ -107,6 +107,8 @@ struct OutgoingFile: Identifiable, Codable, Equatable, Sendable {
     let size: Int
     // Only populated during import and submission. The offline copy lives in draft_files.
     var data: Data?
+    // Server files stay attached by ID even if the user never downloads them.
+    var onServer: Bool?
 
     init(filename: String, mimeType: String, data: Data) {
         id = UUID()
@@ -127,6 +129,8 @@ struct OutgoingMail: Identifiable, Codable, Equatable, Sendable {
     var bcc = ""
     var subject = ""
     var text = ""
+    var html: String?
+    var version: Int?
     var files: [OutgoingFile]?
 
     init(account: String, to: String = "") {
@@ -169,7 +173,10 @@ struct OutgoingMail: Identifiable, Codable, Equatable, Sendable {
         ![to, cc, bcc].joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var isEmpty: Bool { !hasRecipient && subject.isEmpty && text.isEmpty && (files ?? []).isEmpty }
+    var isEmpty: Bool {
+        !hasRecipient && subject.isEmpty && text.isEmpty && (files ?? []).isEmpty
+            && html?.localizedCaseInsensitiveContains("<img") != true
+    }
 }
 
 enum DeliveryStatus: String, Codable, Sendable {
@@ -183,7 +190,7 @@ enum DeliveryStatus: String, Codable, Sendable {
         case .editing: "Draft"
         case .waiting: "Waiting for a connection"
         case .submitting: "Waiting for confirmation"
-        case .draft: "Saved in web Drafts"
+        case .draft: "Saved on server"
         case .queued: "Queued on server"
         case .sending: "Sending"
         case .sent: "Sent"
@@ -197,6 +204,7 @@ struct Delivery: Identifiable, Codable, Sendable {
     let id: UUID
     let status: DeliveryStatus
     let sendAt: Int64?
+    var version: Int?
 }
 
 struct LocalDraft: Identifiable, Codable, Sendable {
@@ -205,9 +213,15 @@ struct LocalDraft: Identifiable, Codable, Sendable {
     var sendAt: Int64?
     var error: String?
     var updatedAt = Date()
+    // A save and a send are separate operations. Keep both IDs through a
+    // restart so a lost response can only replay the same operation.
+    var saveID: UUID?
+    var queueID: UUID?
+    var queuedVersion: Int?
 
     var id: UUID { mail.id }
     var canEdit: Bool { status == .editing }
+    var hasLocalEdits: Bool { canEdit && (mail.version == nil || saveID != nil) }
     var needsSubmission: Bool { status == .waiting || status == .submitting }
     var needsStatus: Bool { [.sending, .queued, .uncertain].contains(status) }
 }

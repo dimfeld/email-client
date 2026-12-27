@@ -78,7 +78,7 @@ struct ListQuery: Encodable, Equatable, Sendable {
     }
 }
 
-protocol MailService: Sendable {
+protocol MailService: Sendable, DraftService {
     var serverId: String { get }
     func stateChanges(_ receive: @Sendable (Set<String>) async -> Void) async throws
     func manifest(limit: Int, extra: [ThreadID]) async throws -> Manifest
@@ -194,7 +194,7 @@ struct ServerAPI: MailService {
         }
     }
 
-    private func post<Body: Encodable, Result: Decodable>(_ operation: String, _ body: Body) async throws
+    func post<Body: Encodable, Result: Decodable>(_ operation: String, _ body: Body) async throws
         -> Result
     {
         let data = try await request(operation, body)
@@ -265,7 +265,9 @@ struct ServerAPI: MailService {
     }
 
     func submit(_ mail: OutgoingMail) async throws -> Delivery {
-        try await post("submit", mail)
+        // A shared draft must be queued in place, never copied to a new send.
+        guard mail.version == nil else { throw MailError.invalidResponse }
+        return try await post("submit", mail)
     }
 
     func delivery(_ ids: [UUID]) async throws -> [Delivery] {

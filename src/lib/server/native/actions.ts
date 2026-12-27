@@ -63,7 +63,7 @@ export function connectedAccount(db: DatabaseSync, email: string) {
 
 // A request may have completed even when the device lost the response.
 // Remember its ID so a retry does not reverse a later change on another device.
-export function receipt(db: DatabaseSync, command: { id: string }) {
+export function receipt<T extends { id: string }>(db: DatabaseSync, command: T) {
   const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex');
   const previous = db
     .prepare('SELECT digest, result_id FROM native_receipts WHERE id = ?')
@@ -170,8 +170,8 @@ export function changeMail(
 }
 
 // The MIME builder also checks the final encoded message against the Gmail limit.
-const fileBudget = 25 * 1024 * 1024;
-const upload = z.object({
+export const fileBudget = 25 * 1024 * 1024;
+export const upload = z.object({
   filename: z
     .string()
     .min(1)
@@ -187,7 +187,7 @@ const upload = z.object({
     .base64(),
 });
 
-export const submitInput = z.object({
+export const mailInput = z.object({
   id: operationId,
   account: identifier,
   mode: z.enum(['new', 'reply', 'replyAll', 'forward']),
@@ -197,10 +197,26 @@ export const submitInput = z.object({
   bcc: z.string().max(8192),
   subject: z.string().max(4096),
   text: z.string().max(4_000_000),
+  html: z.string().max(36_700_160).optional(),
+});
+
+export const submitInput = mailInput.extend({
   files: z.array(upload).max(100).optional(),
 });
 
-function delivery(draft: Draft) {
+export function draftFields(command: z.infer<typeof mailInput>) {
+  return {
+    accountEmail: command.account,
+    to: command.to,
+    cc: command.cc,
+    bcc: command.bcc,
+    subject: command.subject,
+    text: command.text,
+    html: command.html ?? escapeHtml(command.text).replace(/\r?\n/g, '<br>'),
+  };
+}
+
+export function delivery(draft: Draft) {
   return { id: draft.id, status: draft.status, sendAt: draft.sendAt };
 }
 
@@ -241,15 +257,7 @@ export function submitMail(
       request
     );
     try {
-      draft = saveDraft(db, draft.id, draft.version, {
-        accountEmail: command.account,
-        to: command.to,
-        cc: command.cc,
-        bcc: command.bcc,
-        subject: command.subject,
-        text: command.text,
-        html: escapeHtml(command.text).replace(/\r?\n/g, '<br>'),
-      });
+      draft = saveDraft(db, draft.id, draft.version, draftFields(command));
       for (const file of files) {
         draft = addDraftAttachment(
           db,
@@ -274,12 +282,12 @@ export function submitMail(
 
 export function deliveryStatus(db: DatabaseSync, ids: string[]) {
   const query = db.prepare(`SELECT d.id, d.status, d.send_at AS sendAt
-      FROM email_drafts d JOIN native_receipts r ON r.id = d.id WHERE d.id = ?`);
+      FROM email_drafts d WHERE d.id = ?`);
   return { deliveries: ids.flatMap((id) => query.all(id)) };
 }
 
 export function undoSubmission(db: DatabaseSync, id: string) {
-  if (!deliveryStatus(db, [id]).deliveries.length)
+  if (!db.prepare('SELECT 1 FROM native_receipts WHERE id = ?').get(id))
     throw new DraftError('The server has no record of this send.', 404);
   return delivery(undoQueuedDraft(db, id));
 }

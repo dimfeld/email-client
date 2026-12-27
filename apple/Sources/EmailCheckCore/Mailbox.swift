@@ -4,7 +4,7 @@ import Observation
 @MainActor
 @Observable
 final class Mailbox {
-    @ObservationIgnored private let service: any MailService
+    @ObservationIgnored let service: any MailService
     @ObservationIgnored let cache: MailCache
     @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private var stopped = false
@@ -42,13 +42,13 @@ final class Mailbox {
         scheduleDelayedRefresh()
     }
 
-    private func reload() async {
+    func reload() async {
         let latest = await cache.state
         if latest.revision >= state.revision { state = latest }
         scheduleDelayedRefresh()
     }
 
-    private func checkActive() throws {
+    func checkActive() throws {
         try Task.checkCancellation()
         if stopped { throw CancellationError() }
         if state.info.workOffline { throw MailError.offline }
@@ -319,7 +319,22 @@ final class Mailbox {
             progress = "Checking outbox"
             await reload()
             do {
-                let result = try await service.submit(mail)
+                let result: Delivery
+                if mail.version != nil {
+                    guard let current = await cache.state.drafts.first(where: { $0.id == mail.id }),
+                        let queueID = current.queueID else { throw MailError.invalidResponse }
+                    var saved = mail
+                    if let saveID = current.saveID {
+                        saved = try await uploadDraft(mail, saveID: saveID)
+                    }
+                    // Persist the saved version before requesting delivery. Never
+                    // queue new edits from another client on a retry.
+                    try checkActive()
+                    guard let version = saved.version else { throw MailError.invalidResponse }
+                    result = try await service.changeDelivery(.queue(queueID), id: mail.id, version: version)
+                } else {
+                    result = try await service.submit(mail)
+                }
                 guard result.id == mail.id else { throw MailError.invalidResponse }
                 try await cache.record([result])
             } catch let error as MailError where error.needsAttention {
@@ -446,7 +461,12 @@ final class Mailbox {
                 try await cache.cancelWaiting(draft.id)
             } else {
                 try checkActive()
-                let delivery = try await service.undo(draft.id)
+                let delivery: Delivery
+                if let version = draft.queuedVersion {
+                    delivery = try await service.changeDelivery(.undo, id: draft.id, version: version)
+                } else {
+                    delivery = try await service.undo(draft.id)
+                }
                 guard delivery.id == draft.id else { throw MailError.invalidResponse }
                 try await cache.record([delivery])
             }

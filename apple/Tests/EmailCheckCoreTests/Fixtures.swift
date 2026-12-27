@@ -169,4 +169,13 @@ actor FixtureService: MailService {
         if file.id == failFile { throw URLError(.networkConnectionLost) }
         return Data("hello".utf8)
     }
+
+    func drafts(account: String?) throws -> [DraftSummary] { throw MailError.invalidResponse }
+    func openDraft(_ id: UUID, account: String?) throws -> SharedDraft { throw MailError.invalidResponse }
+    func saveDraft(_ mail: OutgoingMail, requestID: UUID) throws -> SharedDraft { throw MailError.invalidResponse }
+    func draftFile(_ file: UUID, draft: UUID, version: Int) throws -> Data { throw MailError.invalidResponse }
+    func discardDraft(_ id: UUID, version: Int) throws { throw MailError.invalidResponse }
+    func changeDelivery(_ action: DraftAction, id: UUID, version: Int) throws -> Delivery {
+        throw MailError.invalidResponse
+    }
 }

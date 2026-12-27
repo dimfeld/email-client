@@ -483,15 +483,7 @@ private struct AttachmentView: View {
                 defer { loading = false }
                 do {
                     let data = try await box.attachment(file, message: message, in: thread)
-                    let folder = AppSession.previewFolder.appending(path: UUID().uuidString)
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    let name = file.filename.components(
-                        separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
-                    ).joined(separator: "_")
-                    let path = folder.appending(
-                        component: name.isEmpty || name.hasPrefix(".") ? "Attachment-\(file.id)" : name)
-                    try data.write(to: path, options: .atomic)
-                    preview = path
+                    preview = try AppSession.preview(data, filename: file.filename)
                 } catch { issue = error.localizedDescription }
             }
         } label: {

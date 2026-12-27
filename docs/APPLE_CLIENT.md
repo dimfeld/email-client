@@ -91,9 +91,16 @@ Read status, stars, archive, move to inbox, snooze, cancel snooze and move to Tr
 
 Open **Settings → Pending Changes** to review a rejected action. Retry after you fix the account connection or remove the pending change. Removing a pending change cannot reverse a change that Gmail already accepted.
 
-The composer saves drafts and files on this device. New mail, replies and forwards support plain text and attachments. Select up to 100 files with a combined size of 25 MiB or less. The server checks the final encoded message against the Gmail size limit. Forwarding includes the original attachments.
+### Compose and share drafts
 
-**Send When Online** authorizes delivery at the next connection. Use **Undo Send** to return a waiting message to local drafts. After the server queues a message, its 10-second undo period starts. A successful server undo leaves an editable draft in the web app. A server submission can still send after you close the app or disconnect the device. If the status says **Check Sent mail**, check the web outbox and Gmail Sent before you send another copy.
+Use the formatting bar to style text, make lists, insert links or add images. The editor keeps HTML and a plain text copy. Pasted text uses the current format. The editor blocks remote images. You can attach up to 100 files with a total size of 25 MiB. The server checks the final encoded message against the Gmail size limit. Forwarding includes the original attachments.
+
+- The composer saves new drafts and files on this device. To edit a draft in the web app or on another device, select the cloud button and **Save to Server**. These drafts stay in Email Check. They do not sync to Gmail Drafts.
+- Open **Drafts** to see local copies and the server outbox for the selected account. Open a shared draft to keep it on this device. Select an attached file to download it for offline use. The server keeps the original file attached even if you cannot open it offline.
+- When you close an edited shared draft online, the app saves it on the server. Offline, it keeps your edits on this device. Reopen the draft when you connect and select **Save to Server**. If another editor changed the draft, the app keeps your edits and stops the save or send. Copy any text you want to keep. Select **Remove Local Copy** and open the server version to continue.
+- **Discard on Server and Device** deletes the shared draft and its files. **Discard Local Edits Only** leaves the server copy in place.
+
+Check the account, recipients and files before you confirm **Send**. **Send When Online** authorizes delivery at the next connection. Use **Undo Send** to cancel a waiting message. After the server queues a message, its 10-second undo period starts. A successful server undo leaves an editable shared draft. The server can send after you close the app or disconnect the device. If the status says **Check Sent mail**, select **Check Sent Status** in Drafts. Check Gmail Sent before you select **Return to Draft**. The app does not automatically send an uncertain message again.
 
 The app stores its SQLite database in the app's Application Support directory and excludes it from backup. **Clear Saved Mail and Organizer Data** clears local mail, files, pins and organizer data. It preserves local drafts and outgoing attachments. Resolve pending mail changes first. **Disconnect** removes the token, cache, local drafts and pending changes. Neither command deletes server mail.
 
@@ -123,11 +130,14 @@ The [server route](../src/routes/api/v1/%5Boperation%5D/+server.ts) accepts JSON
 | `invitation`                 | Ignore an invitation or send a confirmed response.                      |
 | `attachment`                 | Read a file by account, message and attachment ID.                      |
 | `change`                     | Apply a change to the specified Gmail message IDs.                      |
+| `drafts`                     | List, open, save, download files, discard and manage shared delivery.   |
 | `submit`, `delivery`, `undo` | Queue a message, check delivery or cancel a send.                       |
 
 The client commits each page to SQLite. It prunes older mail after a full sync. If a request fails, the next sync can continue from the pages already on disk. The server records request IDs for changes and sends so the client can retry a lost response without repeating a completed action.
 
 Allow server-sent events through the proxy without buffering. The stream sends scope names only. The first event on each connection requests a full revision check. The app combines events that arrive together and downloads only changed data. Polling also covers changes from separate processes and servers without streaming support. APNs alerts operate independently.
+
+The v1 draft contract uses one UUID per draft and the web editor's integer version. A save without a version creates a draft. The client must supply the current version to change, discard or queue an existing draft. An attachment with `onServer: true` references a file in that draft by UUID. New files carry base64 data. A save with an explicit file list removes omitted files. An absent list keeps all files. Save and queue requests use separate persistent request IDs. The device records the saved version before it requests delivery.
 
 ## Mail notifications
 

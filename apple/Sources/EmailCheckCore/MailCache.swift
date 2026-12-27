@@ -349,15 +349,19 @@ actor MailCache {
         try editDrafts { drafts in
             let previous = drafts.first(where: { $0.id == mail.id })
             if let previous, !previous.canEdit { throw MailError.busy }
-            if mail.isEmpty && !send {
+            guard previous?.mail.version == mail.version else {
+                throw MailError.server(409, "Reopen the latest draft before you save.")
+            }
+            if mail.isEmpty && mail.version == nil && !send {
                 drafts.removeAll { $0.id == mail.id }
                 return
             }
             var saved = mail
             let oldFiles = Set((previous?.mail.files ?? []).map(\.id))
             var files = mail.files ?? []
+            let uploads = files.filter { $0.onServer != true }
             guard files.count <= OutgoingFile.countLimit,
-                files.reduce(0, { $0 + $1.size }) <= OutgoingFile.byteLimit
+                uploads.reduce(0, { $0 + $1.size }) <= OutgoingFile.byteLimit
             else { throw MailError.attachmentLimit }
             let draft = Database.Value.text(mail.id.uuidString)
             for removed in oldFiles.subtracting(files.map(\.id)) {
@@ -365,6 +369,11 @@ actor MailCache {
                     "DELETE FROM draft_files WHERE draft = ? AND id = ?", [draft, .text(removed.uuidString)])
             }
             for i in files.indices {
+                if files[i].onServer == true {
+                    guard mail.version != nil, previous?.mail.files?.contains(files[i]) == true
+                    else { throw MailError.missingUpload }
+                    continue
+                }
                 if !oldFiles.contains(files[i].id) {
                     guard let data = files[i].data, data.count == files[i].size else {
                         throw MailError.missingUpload
@@ -376,9 +385,67 @@ actor MailCache {
                 files[i].data = nil
             }
             saved.files = files.isEmpty ? nil : files
+            let saveID = previous?.mail == saved ? previous?.saveID : UUID()
             drafts.removeAll { $0.id == mail.id }
-            drafts.append(LocalDraft(mail: saved, status: send ? .waiting : .editing))
+            drafts.append(LocalDraft(
+                mail: saved, status: send ? .waiting : .editing,
+                saveID: saveID, queueID: send && mail.version != nil ? UUID() : nil))
         }
+    }
+
+    // Store the server version and its exact attachment IDs in one transaction.
+    // Do not replace a newer local edit while a request is in flight.
+    func acceptShared(_ shared: SharedDraft, saving saveID: UUID? = nil) throws {
+        var mail = shared.mail
+        guard let sharedVersion = mail.version, shared.status == .draft || shared.status == .failed,
+            (mail.files ?? []).allSatisfy({ $0.onServer == true && $0.data == nil })
+        else { throw MailError.server(409, "Review the current delivery status in Drafts.") }
+        if mail.files?.isEmpty == true { mail.files = nil }
+        try editDrafts { drafts in
+            let prior = drafts.first { $0.id == mail.id }
+            if let saveID {
+                guard prior?.saveID == saveID else { throw MailError.busy }
+            } else if let prior {
+                guard !prior.hasLocalEdits, !prior.needsSubmission, !prior.needsStatus else {
+                    throw MailError.server(409, "Review the pending copy on this device first.")
+                }
+                if let version = prior.mail.version, version > sharedVersion { throw MailError.busy }
+            }
+            let remaining = Set((mail.files ?? []).map(\.id))
+            for old in prior?.mail.files ?? [] where !remaining.contains(old.id) {
+                try db.run("DELETE FROM draft_files WHERE draft = ? AND id = ?",
+                    [.text(mail.id.uuidString), .text(old.id.uuidString)])
+            }
+            drafts.removeAll { $0.id == mail.id }
+            let submitting = prior?.status == .submitting
+            drafts.append(LocalDraft(mail: mail, status: submitting ? .submitting : .editing,
+                queueID: submitting ? prior?.queueID : nil))
+        }
+    }
+
+    func draftFile(_ file: OutgoingFile, in id: UUID) throws -> Data? {
+        try db.query("SELECT content FROM draft_files WHERE draft = ? AND id = ?",
+            [.text(id.uuidString), .text(file.id.uuidString)]) { $0.bytes(0) }.first
+    }
+
+    func storeDraftFile(_ content: Data, file: OutgoingFile, in id: UUID) throws {
+        guard content.count == file.size,
+            state.drafts.first(where: { $0.id == id })?.mail.files?.contains(file) == true
+        else { throw MailError.unavailableFile }
+        try db.run("INSERT OR REPLACE INTO draft_files(draft, id, content) VALUES (?, ?, ?)",
+            [.text(id.uuidString), .text(file.id.uuidString), .bytes(content)])
+    }
+
+    func forUpload(_ id: UUID) throws -> OutgoingMail {
+        guard var mail = state.drafts.first(where: { $0.id == id })?.mail else { throw MailError.busy }
+        mail.files = try mail.files?.map { file in
+            if file.onServer == true { return file }
+            var file = file
+            file.data = try draftFile(file, in: id)
+            guard file.data?.count == file.size else { throw MailError.missingUpload }
+            return file
+        }
+        return mail
     }
 
     func discardDraft(_ id: UUID) throws {
@@ -402,16 +469,7 @@ actor MailCache {
         guard let i = state.drafts.firstIndex(where: { $0.id == id && $0.needsSubmission }) else {
             return nil
         }
-        var mail = state.drafts[i].mail
-        mail.files = try mail.files?.map { file in
-            var file = file
-            file.data = try db.query(
-                "SELECT content FROM draft_files WHERE draft = ? AND id = ?",
-                [.text(id.uuidString), .text(file.id.uuidString)]
-            ) { $0.bytes(0) }.first
-            guard file.data?.count == file.size else { throw MailError.missingUpload }
-            return file
-        }
+        let mail = try forUpload(id)
         try editDrafts { $0[i].status = .submitting }
         return mail
     }
@@ -436,6 +494,7 @@ actor MailCache {
                 default:
                     drafts[index].status = delivery.status
                     drafts[index].sendAt = delivery.sendAt
+                    if let version = delivery.version { drafts[index].queuedVersion = version }
                     drafts[index].error = nil
                 }
             }

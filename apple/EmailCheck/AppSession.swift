@@ -121,6 +121,17 @@ final class AppSession {
     }
 
     static var previewFolder: URL { URL.temporaryDirectory.appending(path: "EmailCheckPreviews") }
+
+    static func preview(_ data: Data, filename: String) throws -> URL {
+        let folder = previewFolder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = filename.components(
+            separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
+        ).joined(separator: "_")
+        let path = folder.appending(component: name.isEmpty || name.hasPrefix(".") ? "Attachment" : name)
+        try data.write(to: path, options: .atomic)
+        return path
+    }
 }
 
 enum Connectivity {

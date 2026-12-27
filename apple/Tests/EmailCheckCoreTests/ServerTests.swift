@@ -59,6 +59,7 @@
             try await wrong.stateChanges { _ in Issue.record("Received an event from another database") }
         }
         try await checkOrganizer(box, api: api, thread: thread, latest: latest, cacheURL: disk.url)
+        try await checkSharedDrafts(api: api, thread: thread, latest: latest)
         let attachment = try #require(latest.attachments.first)
         let bytes = try await box.attachment(attachment, message: latest.id, in: thread.id)
         #expect(String(decoding: bytes, as: UTF8.self) == "Paper weight: 120 g/sq m.")
@@ -106,6 +107,64 @@
         #expect(offline.offline)
         #expect(try await offline.attachment(attachment, message: latest.id, in: thread.id) == bytes)
         #expect(try await offline.cache.search("woodcut", account: nil).first?.id == cover.id)
+    }
+
+    @MainActor
+    private func checkSharedDrafts(api: ServerAPI, thread: MailThread, latest: Message) async throws {
+        let disk = TemporaryCache()
+        let cache = try MailCache(url: disk.url, serverId: api.serverId)
+        let box = try await Mailbox(cache: cache, service: api)
+        var draft = OutgoingMail(account: thread.id.account, message: latest, mode: .forward)
+        draft.to = "tester@example.net"
+        draft.text = "Keep the blue cover."
+        draft.html = "<p>Keep the <b>blue</b> cover.</p>"
+        let file = OutgoingFile(filename: "proof.txt", mimeType: "text/plain", data: Data("Proof".utf8))
+        draft.files = [file]
+        let saved = try await box.shareDraft(draft)
+        #expect(saved.version == 1)
+        #expect(saved.source == latest.id && saved.html == draft.html)
+        #expect(saved.files?.count == 2)
+        #expect(try await api.drafts(account: "alex@studio.example.org").isEmpty)
+        let summary = try #require(try await box.serverDrafts(account: draft.account).first)
+        #expect(summary.id == draft.id && summary.fileCount == 2)
+        var opened = try await box.openSharedDraft(summary.id, account: summary.account)
+        let original = try #require(opened.files?.first)
+        try await box.configure(limit: 100, workOffline: true)
+        await #expect(throws: MailError.offline) { try await box.serverDrafts(account: nil) }
+        await #expect(throws: MailError.self) { try await box.draftFile(original, in: opened) }
+        let proof = try #require(opened.files?.last)
+        #expect(try await box.draftFile(proof, in: opened) == file.data)
+        opened.html = "<p>Use the <i>blue</i> cover.</p>"
+        opened.text = "Use the blue cover."
+        try await box.save(opened, send: true)
+        box.stop()
+        let reopened = try MailCache(url: disk.url, serverId: api.serverId)
+        try await reopened.setOptions(limit: 100, workOffline: false)
+        let replay = try await Mailbox(cache: reopened, service: api)
+        await replay.refresh()
+        let queued = try #require(replay.state.drafts.first)
+        #expect(queued.status == .queued)
+        let server = try await api.openDraft(queued.id, account: nil)
+        #expect(server.mail.html == opened.html && server.mail.text == opened.text)
+        #expect(server.mail.files == saved.files && server.status == .queued)
+        await replay.undoSend(queued)
+        var afterUndo = try await replay.openSharedDraft(queued.id, account: nil)
+        #expect(try await replay.draftFile(original, in: afterUndo).count == original.size)
+        var concurrent = afterUndo
+        concurrent.subject = "Another client's edit"
+        let changed = try await api.saveDraft(concurrent, requestID: UUID())
+        afterUndo.subject = "Keep this local edit"
+        try await replay.save(afterUndo, send: true)
+        try await waitForSync { replay.state.drafts.first?.error != nil && !replay.busy }
+        #expect(replay.state.drafts.first?.mail.subject == afterUndo.subject)
+        #expect(try await api.openDraft(queued.id, account: nil).mail == changed.mail)
+        await #expect(throws: MailError.self) { try await replay.openSharedDraft(queued.id, account: nil) }
+        let local = try #require(replay.state.drafts.first)
+        await replay.discardDraft(local)
+        let latest = try await replay.openSharedDraft(queued.id, account: nil)
+        try await replay.discardSharedDraft(latest.id, version: try #require(latest.version))
+        #expect(try await api.drafts(account: nil).isEmpty)
+        #expect(replay.state.drafts.isEmpty)
     }
 
     @MainActor
