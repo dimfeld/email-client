@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enhance } from '$app/forms';
   import { onMount } from 'svelte';
   import {
     currentPushSubscription,
@@ -6,9 +7,10 @@
     enablePush,
     pushSupport,
   } from '$lib/push-subscription';
-  import type { PageData } from './$types';
+  import type { ActionData, PageData } from './$types';
 
-  let { data }: { data: PageData } = $props();
+  let { data, form }: { data: PageData; form: ActionData } = $props();
+  let testing = $state(false);
   type Status = 'loading' | 'unsupported' | 'needs-install' | 'denied' | 'enabled' | 'disabled';
   let status = $state<Status>('loading');
   let busy = $state(false);
@@ -79,6 +81,32 @@
         >Turn off</button
       >
     {/if}
+  </div>
+  <div class="sync-card">
+    <div>
+      <strong>iPhone app</strong>
+      <p>Send a sample alert to all registered iPhones. Put the app in the background first.</p>
+      {#if form?.testMessage}<p role="status">{form.testMessage}</p>{/if}
+      {#if form?.testError}<p role="alert" class="error-text">{form.testError}</p>{/if}
+    </div>
+    <form
+      method="POST"
+      action="?/testApplePush"
+      use:enhance={() => {
+        testing = true;
+        return async ({ update }) => {
+          try {
+            await update({ reset: false, invalidateAll: false });
+          } finally {
+            testing = false;
+          }
+        };
+      }}
+    >
+      <button type="submit" disabled={testing}
+        >{testing ? 'Sending…' : 'Send Test Notification'}</button
+      >
+    </form>
   </div>
 </section>
 

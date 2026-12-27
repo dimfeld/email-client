@@ -67,11 +67,31 @@ export function appleMailPayload(emails: Arrival[], serverId: string) {
 let provider: { settings: string; token: string; created: number } | undefined;
 
 export async function sendAppleMail(db: DatabaseSync, emails: Arrival[]) {
+  if (!emails.length || !settings()) return;
+  await sendApplePush(db, () => appleMailPayload(emails, nativeState(db).serverId));
+}
+
+export function sendAppleTest(db: DatabaseSync) {
+  return sendApplePush(db, () =>
+    JSON.stringify({
+      aps: {
+        alert: {
+          title: 'Email Check',
+          subtitle: 'Test notification',
+          body: 'Your server can send iPhone notifications. This is a sample preview.',
+        },
+        sound: 'default',
+      },
+    })
+  );
+}
+
+async function sendApplePush(db: DatabaseSync, makePayload: () => string) {
   const config = settings();
-  if (!config || !emails.length) return;
+  if (!config) return { configured: false } as const;
   install(db);
   const devices = db.prepare('SELECT token FROM apple_push_devices').all() as { token: string }[];
-  if (!devices.length) return;
+  if (!devices.length) return { configured: true, statuses: [] } as const;
   const now = Math.floor(Date.now() / 1000);
   const configuration = JSON.stringify(config);
   if (!provider || provider.settings !== configuration || now - provider.created >= 3000) {
@@ -91,7 +111,7 @@ export async function sendAppleMail(db: DatabaseSync, emails: Arrival[]) {
     };
   }
   const jwt = provider.token;
-  const payload = appleMailPayload(emails, nativeState(db).serverId);
+  const payload = makePayload();
   const session = connect(
     config.APNS_ENVIRONMENT === 'development'
       ? 'https://api.sandbox.push.apple.com'
@@ -100,7 +120,7 @@ export async function sendAppleMail(db: DatabaseSync, emails: Arrival[]) {
   session.on('error', () => {});
   session.setTimeout(10_000, () => session.destroy(new Error('APNs connection timed out')));
   try {
-    await Promise.allSettled(
+    const statuses = await Promise.all(
       devices.map(async ({ token }) => {
         try {
           const status = await new Promise<number>((resolve, reject) => {
@@ -124,11 +144,14 @@ export async function sendAppleMail(db: DatabaseSync, emails: Arrival[]) {
           });
           if (status === 410) setApplePushDevice(db, { token, enabled: false });
           else if (status !== 200) console.error('Apple push failed with status', status);
+          return status;
         } catch {
           console.error('Apple push request failed.');
+          return 0;
         }
       })
     );
+    return { configured: true, statuses } as const;
   } finally {
     session.close();
   }

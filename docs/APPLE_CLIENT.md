@@ -131,6 +131,6 @@ The client commits each page to SQLite. It prunes older mail after a full sync. 
 1. Enable Push Notifications for the app identifier in your Apple Developer account. In Xcode, use automatic signing with that team.
 2. Create an APNs key for the development environment. Set the `APNS_*` variables from [.env.example](../.env.example) on the server. Keep the key file private. Use the app's bundle identifier as the topic.
 3. Restart the updated server. Run the updated app on your iPhone from Xcode. Open **Settings** and turn on **New Mail Notifications**.
-4. Send a new unread message that Jev will mark Important or Useful. Leave the app in the background to test the alert. Tap the alert to open the latest conversation.
+4. Put the iPhone app in the background. In the web app, open **Settings → Notifications** and select **Send Test Notification**. For a test that opens a conversation when you tap the alert, send a new unread message that Jev will mark Important or Useful.
 
 The server groups incoming messages after 15 seconds without a new message. The alert shows the latest sender, subject, and preview. It also shows how many other messages arrived in that group. Apple receives these details in the push payload. Use iPhone notification settings to control when previews appear on screen.
