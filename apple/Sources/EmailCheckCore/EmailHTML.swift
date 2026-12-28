@@ -22,7 +22,8 @@ struct RemoteImageRules {
 
 struct EmailHTML {
     static func document(
-        _ html: String, allowRemote: Bool, inline: [String: String], darkMode: Bool = false
+        _ html: String, allowRemote: Bool, inline: [String: String], darkMode: Bool = false,
+        readerMode: Bool = false
     ) -> String {
         let hasDarkStyles = html.range(
             of: #"@media[^{]*prefers-color-scheme\s*:\s*dark"#,
@@ -60,6 +61,13 @@ struct EmailHTML {
         let head = """
             <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src \(sources); font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;min-width:0}html{color-scheme:\(canvasScheme)}body{background:Canvas;color:CanvasText;font-family:system-ui;overflow-wrap:anywhere}img,table{max-width:100%!important}img{height:auto!important}pre{white-space:pre-wrap}\(inversionStyles)</style>
             """
-        return "<!doctype html><html><head>\(head)</head><body>\(content)</body></html>"
+        let readerStyles = readerMode ? """
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+            body,p,div,span,font,li,td,th,blockquote,a{line-height:1.4!important;overflow-wrap:anywhere!important}
+            table,td,th{min-width:0!important}
+            </style>
+            """ : ""
+        return "<!doctype html><html><head>\(head)\(readerStyles)</head><body>\(content)</body></html>"
     }
 }

@@ -46,3 +46,13 @@ import Testing
     #expect(document.contains("@media (min-width: 0px){body{color:white}}"))
     #expect(!document.contains("filter:invert"))
 }
+@Test func readerModeAddsMobileReflowStylesAndKeepsImageRestrictions() {
+    let html = "<p style='font-size:9px'>Small text</p>"
+    let reader = EmailHTML.document(html, allowRemote: false, inline: [:], readerMode: true)
+    let original = EmailHTML.document(html, allowRemote: false, inline: [:])
+    #expect(reader.contains("width=device-width"))
+    #expect(reader.contains("line-height:1.4!important"))
+    #expect(reader.contains("img-src data:;"))
+    #expect(reader.contains(html))
+    #expect(!original.contains("width=device-width"))
+}

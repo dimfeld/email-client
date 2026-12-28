@@ -8,6 +8,8 @@ struct HTMLMessage: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(Mailbox.self) private var box
     @AppStorage("remoteImageRules") private var savedRules = "[]"
+    @ScaledMetric(relativeTo: .body) private var readerFontSize = 17.0
+    @State private var readerMode = false
     @State private var loadOnce = false
     @State private var inline: [String: String] = [:]
     @State private var height: CGFloat = 100
@@ -21,6 +23,14 @@ struct HTMLMessage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Button {
+                readerMode.toggle()
+            } label: {
+                Label(readerMode ? "Original Layout" : "Reader Mode", systemImage: "text.alignleft")
+                    .mailTapTarget()
+            }
+            .buttonStyle(.borderless)
+            .font(.callout)
             if RemoteImageRules.hasRemoteImages(html) && !allowed {
                 HStack {
                     Button("Load Remote Images") { loadOnce = true }
@@ -39,9 +49,12 @@ struct HTMLMessage: View {
             }
             EmailWebView(
                 document: EmailHTML.document(
-                    html, allowRemote: allowed, inline: inline, darkMode: colorScheme == .dark),
+                    html, allowRemote: allowed, inline: inline, darkMode: colorScheme == .dark,
+                    readerMode: readerMode),
+                minimumFontSize: readerMode ? readerFontSize : 0,
                 height: $height
             )
+            .id(readerMode ? readerFontSize : 0)
             .frame(height: height)
             .frame(maxWidth: .infinity)
         }
@@ -93,6 +106,7 @@ private typealias PlatformWebView = UIViewRepresentable
 
 private struct EmailWebView: PlatformWebView {
     let document: String
+    let minimumFontSize: CGFloat
     @Binding var height: CGFloat
     @Environment(\.openURL) private var openURL
 
@@ -102,6 +116,7 @@ private struct EmailWebView: PlatformWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.preferences.minimumFontSize = minimumFontSize
         configuration.userContentController.add(coordinator, name: "contentHeight")
         #if os(macOS)
             let view = MessageWebView(frame: .zero, configuration: configuration)
