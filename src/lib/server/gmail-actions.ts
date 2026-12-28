@@ -7,6 +7,7 @@ import {
   markDeleted,
   markUndeleted,
 } from './db';
+import { queueGmailAccountWork } from './gmail-account-queue';
 import {
   GoogleApiError,
   googleApiRequest,
@@ -64,6 +65,7 @@ export async function runGmailMessageAction(
   }
 }
 
+/** Applies one change within an account queue entry. */
 export async function applyGmailMessageAction(
   database: DatabaseSync,
   account: GoogleAccount,
@@ -85,22 +87,24 @@ export async function applyGmailThreadAction(
   succeededIds?: number[],
   request: typeof googleApiRequest = googleApiRequest
 ): Promise<{ succeededIds: number[]; total: number; error: string | null }> {
-  const targets = getThreadActionTargets(database, localMessageId, action, succeededIds);
-  const completed: number[] = [];
-  for (const target of targets) {
-    if (target.accountEmail !== account.email) continue;
-    try {
-      await applyGmailMessageAction(database, account, target.gmailId, action, request);
-      completed.push(target.id);
-    } catch (error) {
-      return {
-        succeededIds: completed,
-        total: targets.length,
-        error: error instanceof Error ? error.message : String(error),
-      };
+  return queueGmailAccountWork(account.email, async () => {
+    const targets = getThreadActionTargets(database, localMessageId, action, succeededIds);
+    const completed: number[] = [];
+    for (const target of targets) {
+      if (target.accountEmail !== account.email) continue;
+      try {
+        await applyGmailMessageAction(database, account, target.gmailId, action, request);
+        completed.push(target.id);
+      } catch (error) {
+        return {
+          succeededIds: completed,
+          total: targets.length,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
     }
-  }
-  return { succeededIds: completed, total: targets.length, error: null };
+    return { succeededIds: completed, total: targets.length, error: null };
+  });
 }
 
 /** A thread for a bulk action. `succeededIds` limits an Undo to the messages that changed. */

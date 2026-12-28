@@ -1,4 +1,5 @@
 import { describe, expect, it, spyOn } from 'bun:test';
+import { queueGmailAccountWork } from './gmail-account-queue';
 import { GmailHistoryQueue } from './gmail-history-queue';
 import { GoogleApiError } from './google-api';
 
@@ -96,6 +97,7 @@ describe('Gmail history queue', () => {
         throw new Error('Polling must share the retry wait.');
       });
       await queue.enqueue('two@example.com', '201', async () => '201');
+      expect(await queueGmailAccountWork('one@example.com', async () => 'changed')).toBe('changed');
       expect(completed).toBe(false);
       expect(targets).toEqual(['101']);
       resume[0].resolve();

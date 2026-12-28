@@ -273,7 +273,9 @@ it('archives each thread of a bulk action and reports a failed thread without st
   ]);
   const idOf = (gmailId: string) =>
     Number(database!.prepare('SELECT id FROM emails WHERE gmail_id = ?').get(gmailId)!.id);
+  const started: string[] = [];
   const request = (async (_account: GoogleAccount, url: string) => {
+    started.push(url.split('/').at(-2)!);
     if (url.includes('/b1/')) throw new Error('Gmail failed');
     return {};
   }) as Parameters<typeof applyGmailBulkThreadAction>[3];
@@ -283,6 +285,7 @@ it('archives each thread of a bulk action and reports a failed thread without st
     'archive',
     request
   );
+  expect(started).toEqual(['a1', 'a2', 'b1']);
   expect(results).toEqual([
     { id: idOf('a1'), succeededIds: [idOf('a1'), idOf('a2')], error: null },
     { id: idOf('b1'), succeededIds: [], error: 'Gmail failed' },

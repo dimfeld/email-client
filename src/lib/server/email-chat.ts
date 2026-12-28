@@ -14,6 +14,7 @@ import { getEmail, listAccounts } from './db';
 import { emailBodyText, searchEmails } from './email-search';
 import { truncateBodyForJev } from './classifier';
 import type { StoredEmail } from './types';
+import { queueGmailAccountWork } from './gmail-account-queue';
 import { applyGmailMessageAction, type GmailMessageAction } from './gmail-actions';
 import { createDraft, saveDraft } from './composer';
 import { createPimChatTools } from './pim-chat-tools';
@@ -153,14 +154,16 @@ export function createEmailChatTools(
         const email = find(id);
         const connected = listAccounts(database).find((item) => item.email === email.accountEmail);
         if (!connected) throw new Error('The message account is no longer connected.');
-        signal?.throwIfAborted();
-        await applyGmailMessageAction(
-          database,
-          connected,
-          email.gmailId,
-          action as GmailMessageAction,
-          google
-        );
+        await queueGmailAccountWork(connected.email, async () => {
+          signal?.throwIfAborted();
+          await applyGmailMessageAction(
+            database,
+            connected,
+            email.gmailId,
+            action as GmailMessageAction,
+            google
+          );
+        });
         const label = `${action} [${id}]`;
         actions.push({ kind: 'message', id, label });
         actionMessageIds.add(id);
