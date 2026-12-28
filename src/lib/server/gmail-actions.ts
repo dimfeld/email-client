@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   changeEmailLabels,
   getThreadActionTargets,
@@ -6,7 +7,15 @@ import {
   markDeleted,
   markUndeleted,
 } from './db';
-import { googleApiRequest, type GoogleAccount } from './google-api';
+import {
+  GoogleApiError,
+  googleApiRequest,
+  isGoogleRateLimitError,
+  type GoogleAccount,
+} from './google-api';
+
+const MAX_RATE_LIMIT_RETRIES = 3;
+const MAX_RATE_LIMIT_WAIT_MS = 30_000;
 
 /** `unarchive` and `undelete` reverse `archive` and `delete`, for Undo. */
 export type GmailMessageAction =
@@ -39,14 +48,20 @@ export async function runGmailMessageAction(
   request: typeof googleApiRequest = googleApiRequest
 ): Promise<void> {
   const messageUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(gmailId)}`;
-  if (action === 'delete' || action === 'undelete') {
-    await request(account, `${messageUrl}/${action === 'delete' ? 'trash' : 'untrash'}`, {
-      method: 'POST',
-      data: undefined,
-    });
-    return;
+  const endpoint = action === 'delete' ? 'trash' : action === 'undelete' ? 'untrash' : 'modify';
+  const data = action === 'delete' || action === 'undelete' ? undefined : labelChanges[action];
+  for (let retry = 0; ; retry++) {
+    try {
+      await request(account, `${messageUrl}/${endpoint}`, { method: 'POST', data });
+      return;
+    } catch (error) {
+      if (retry >= MAX_RATE_LIMIT_RETRIES || !isGoogleRateLimitError(error)) throw error;
+      const retryAfterMs = error instanceof GoogleApiError ? (error.retryAfterMs ?? 0) : 0;
+      const waitMs = Math.max(1000 * 2 ** retry + Math.random() * 250, retryAfterMs);
+      if (waitMs > MAX_RATE_LIMIT_WAIT_MS) throw error;
+      await delay(waitMs);
+    }
   }
-  await request(account, `${messageUrl}/modify`, { method: 'POST', data: labelChanges[action] });
 }
 
 export async function applyGmailMessageAction(

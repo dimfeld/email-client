@@ -7,7 +7,7 @@ import {
   applyGmailThreadAction,
   runGmailMessageAction,
 } from './gmail-actions';
-import type { GoogleAccount } from './google-api';
+import { GoogleApiError, type GoogleAccount } from './google-api';
 
 let database: DatabaseSync | undefined;
 
@@ -54,6 +54,39 @@ describe('Gmail message actions', () => {
       }
     );
     expect(url).toEndWith('/messages/gmail-message/trash');
+  });
+
+  it('retries the same Trash request after Gmail rate limits it', async () => {
+    const urls: string[] = [];
+    await runGmailMessageAction(
+      { email: 'one@example.com', refreshToken: 'token' },
+      'gmail-message',
+      'delete',
+      async <T>(_account: GoogleAccount, url: string) => {
+        urls.push(url);
+        if (urls.length === 1) throw new GoogleApiError('Too many requests', 429);
+        return {} as T;
+      }
+    );
+    const trashUrl = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/gmail-message/trash';
+    expect(urls).toEqual([trashUrl, trashUrl]);
+  });
+
+  it('returns the rate limit error if Gmail asks for more than 30 seconds', async () => {
+    const error = new GoogleApiError('rateLimitExceeded', 403, 60_000);
+    let attempts = 0;
+    await expect(
+      runGmailMessageAction(
+        { email: 'one@example.com', refreshToken: 'token' },
+        'gmail-message',
+        'archive',
+        async () => {
+          attempts++;
+          throw error;
+        }
+      )
+    ).rejects.toBe(error);
+    expect(attempts).toBe(1);
   });
 
   it('sets the Gmail important label and local state', async () => {
