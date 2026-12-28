@@ -138,6 +138,24 @@ final class MailNavigation {
     }
 
     var sourceMessage: String?
+    #if os(iOS)
+        var inlineReplies: [ThreadID: OutgoingMail] = [:]
+    #endif
+
+    func reply(to message: Message, in thread: ThreadID, mode: ComposeMode) {
+        let mail = OutgoingMail(account: thread.account, message: message, mode: mode)
+        #if os(iOS)
+            if selected == thread && (mode == .reply || mode == .replyAll) {
+                if let existing = inlineReplies[thread], existing.source == message.id, existing.mode == mode {
+                    return
+                }
+                inlineReplies[thread] = mail
+                return
+            }
+        #endif
+        panel = .compose(mail)
+    }
+
     var selected: ThreadID? {
         didSet { if oldValue != selected { sourceMessage = nil } }
     }
@@ -623,7 +641,7 @@ struct MailWindow: View {
                 guard let thread = try await box.cache.thread(id), let message = thread.messages.last,
                     navigation.folder != nil, navigation.visibleSelection == id, navigation.panel == nil
                 else { return }
-                navigation.panel = .compose(OutgoingMail(account: id.account, message: message, mode: mode))
+                navigation.reply(to: message, in: id, mode: mode)
             } catch {
                 box.alert = error.localizedDescription
             }

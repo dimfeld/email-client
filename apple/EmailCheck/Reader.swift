@@ -90,6 +90,15 @@ struct Reader: View {
                         return .handled
                     }
                     .toolbar { ReaderToolbar(row: row, latest: latest) }
+                    #if os(iOS)
+                        .scrollDismissesKeyboard(nav.inlineReplies[row.id] == nil ? .automatic : .never)
+                        .toolbar(nav.inlineReplies[row.id] == nil ? .automatic : .hidden, for: .bottomBar)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            if let mail = nav.inlineReplies[row.id] {
+                                InlineReplyView(mail: mail, thread: row.id).id(mail.id)
+                            }
+                        }
+                    #endif
                     .task(id: nav.sourceMessage) {
                         if let message = nav.sourceMessage {
                             if message != latest.id { showHistory = true }
@@ -302,7 +311,7 @@ private struct ReplyButton: View {
 
     var body: some View {
         Button {
-            nav.panel = .compose(OutgoingMail(account: id.account, message: message, mode: mode))
+            nav.reply(to: message, in: id, mode: mode)
         } label: {
             switch mode {
             case .replyAll: Label("Reply All", systemImage: "arrowshape.turn.up.left.2")

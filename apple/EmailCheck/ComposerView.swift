@@ -504,3 +504,130 @@ private struct FileStrip: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+#if os(iOS)
+    struct InlineReplyView: View {
+        @State private var mail: OutgoingMail
+        let thread: ThreadID
+        @State private var closing = false
+        @State private var confirmSend = false
+        @State private var issue: String?
+        @FocusState private var editing: Bool
+        @Environment(Mailbox.self) private var box
+        @Environment(MailNavigation.self) private var nav
+        @Environment(\.scenePhase) private var scenePhase
+
+        init(mail: OutgoingMail, thread: ThreadID) {
+            _mail = State(initialValue: mail)
+            self.thread = thread
+        }
+
+        private var hasText: Bool {
+            !mail.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        private var recipients: String {
+            [mail.to, mail.cc].filter { !$0.isEmpty }.joined(separator: ", ")
+        }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 4) {
+                Divider()
+                HStack {
+                    Label(recipients.isEmpty ? "Add a recipient in the full composer" : recipients,
+                        systemImage: mail.mode == .replyAll ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Expand Reply", systemImage: "arrow.up.left.and.arrow.down.right") {
+                        finish(.expand)
+                    }
+                    .labelStyle(.iconOnly)
+                    .mailTapTarget()
+                }
+
+                TextEditor(text: $mail.text)
+                    .focused($editing)
+                    .accessibilityLabel("Reply")
+                    .frame(height: 80)
+                    .scrollContentBackground(.hidden)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 8))
+
+                if let issue {
+                    Text(issue).font(.callout).foregroundStyle(.secondary)
+                }
+
+                HStack {
+                    Button(hasText ? "Save and Close" : "Close") { finish(.close) }
+                    Spacer()
+                    Button("Send", systemImage: "paperplane.fill") { confirmSend = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!hasText || !mail.hasRecipient)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .background(.regularMaterial)
+            .disabled(closing)
+            .task { editing = true }
+            .onChange(of: mail.text) {
+                if nav.inlineReplies[thread]?.id == mail.id { nav.inlineReplies[thread] = mail }
+            }
+            .task(id: mail.text) {
+                do {
+                    try await Task.sleep(for: .milliseconds(700))
+                    await saveDraft()
+                } catch is CancellationError {
+                } catch {
+                    issue = error.localizedDescription
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .inactive { Task { await saveDraft() } }
+            }
+            .onDisappear {
+                if !closing { Task { await saveDraft() } }
+            }
+            .confirmationDialog(
+                "Send from \(mail.account)?", isPresented: $confirmSend, titleVisibility: .visible
+            ) {
+                Button(box.offline ? "Send When Online" : "Send") { finish(.send) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("To: \(mail.to)" + (mail.cc.isEmpty ? "" : "\nCc: \(mail.cc)"))
+            }
+        }
+
+        private enum Action { case close, expand, send }
+
+        private func saveDraft() async {
+            guard !closing, hasText || box.state.drafts.contains(where: { $0.id == mail.id }) else { return }
+            do {
+                try await box.save(mail, send: false)
+            } catch {
+                if !closing && !Task.isCancelled { issue = error.localizedDescription }
+            }
+        }
+
+        private func finish(_ action: Action) {
+            guard !closing else { return }
+            closing = true
+            Task {
+                do {
+                    if action == .send || hasText || box.state.drafts.contains(where: { $0.id == mail.id }) {
+                        try await box.save(mail, send: action == .send)
+                    }
+                    editing = false
+                    if nav.inlineReplies[thread]?.id == mail.id {
+                        nav.inlineReplies.removeValue(forKey: thread)
+                    }
+                    if action == .expand { nav.panel = .compose(mail) }
+                } catch {
+                    issue = error.localizedDescription
+                    closing = false
+                }
+            }
+        }
+    }
+#endif
