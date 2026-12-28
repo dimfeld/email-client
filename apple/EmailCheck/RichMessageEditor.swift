@@ -129,69 +129,22 @@ private struct DraftWebView: EditorRepresentable {
 struct RichMessageEditor: View {
     @Bindable var editor: MessageEditor
     @Binding var mail: OutgoingMail
+    var compact = false
+    var showsFormatting = true
     @State private var link = ""
     @State private var askingForLink = false
     @State private var insertingImage = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    format("Bold", "bold", "bold")
-                    format("Italic", "italic", "italic")
-                    format("Underline", "underline", "underline")
-                    format("Strikethrough", "strikethrough", "strikeThrough")
-                    Divider()
-                    Menu {
-                        Button("Paragraph") { editor.format("formatBlock", "p") }
-                        Button("Heading 1") { editor.format("formatBlock", "h1") }
-                        Button("Heading 2") { editor.format("formatBlock", "h2") }
-                        Button("Heading 3") { editor.format("formatBlock", "h3") }
-                        Button("Quote") { editor.format("formatBlock", "blockquote") }
-                        Button("Code") { editor.format("formatBlock", "pre") }
-                        Divider()
-                        Button("Align Left") { editor.format("justifyLeft") }
-                        Button("Center") { editor.format("justifyCenter") }
-                        Button("Align Right") { editor.format("justifyRight") }
-                        Button("Clear Formatting") { editor.format("removeFormat") }
-                    } label: {
-                        Image(systemName: "textformat").editorToolTarget()
-                    }
-                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Paragraph Style")
-                    .help("Paragraph Style")
-                    format("Bulleted List", "list.bullet", "insertUnorderedList")
-                    format("Numbered List", "list.number", "insertOrderedList")
-                    Button {
-                        link = ""
-                        askingForLink = true
-                    } label: {
-                        Image(systemName: "link").editorToolTarget()
-                    }
-                    .help("Insert Link").accessibilityLabel("Insert Link")
-                    Button {
-                        insertingImage = true
-                    } label: {
-                        Image(systemName: "photo").editorToolTarget()
-                    }
-                    .help("Insert Image").accessibilityLabel("Insert Image")
-                    Divider()
-                    format("Undo", "arrow.uturn.backward", "undo")
-                    format("Redo", "arrow.uturn.forward", "redo")
-                }
-                .buttonStyle(.borderless)
-                .disabled(!editor.ready)
-                #if os(macOS)
-                    .padding(.vertical, 3).padding(.horizontal, 6)
-                #endif
+            if showsFormatting {
+                formattingBar
             }
-            .fixedSize(horizontal: false, vertical: true)
-            #if os(macOS)
-                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-            #endif
             DraftWebView(editor: editor, mail: $mail)
-                .frame(minHeight: 130, maxHeight: .infinity)
                 #if os(iOS)
-                    .frame(height: 260)
+                    .frame(height: compact ? 84 : 260)
+                #else
+                    .frame(minHeight: 130, maxHeight: .infinity)
                 #endif
                 .overlay { if !editor.ready { ProgressView("Opening editor") } }
         }
@@ -223,6 +176,62 @@ struct RichMessageEditor: View {
             }
         }
         .issueAlert($editor.issue)
+    }
+
+    private var formattingBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                format("Bold", "bold", "bold")
+                format("Italic", "italic", "italic")
+                format("Underline", "underline", "underline")
+                format("Strikethrough", "strikethrough", "strikeThrough")
+                Divider()
+                Menu {
+                    Button("Paragraph") { editor.format("formatBlock", "p") }
+                    Button("Heading 1") { editor.format("formatBlock", "h1") }
+                    Button("Heading 2") { editor.format("formatBlock", "h2") }
+                    Button("Heading 3") { editor.format("formatBlock", "h3") }
+                    Button("Quote") { editor.format("formatBlock", "blockquote") }
+                    Button("Code") { editor.format("formatBlock", "pre") }
+                    Divider()
+                    Button("Align Left") { editor.format("justifyLeft") }
+                    Button("Center") { editor.format("justifyCenter") }
+                    Button("Align Right") { editor.format("justifyRight") }
+                    Button("Clear Formatting") { editor.format("removeFormat") }
+                } label: {
+                    Image(systemName: "textformat").editorToolTarget()
+                }
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Paragraph Style")
+                .help("Paragraph Style")
+                format("Bulleted List", "list.bullet", "insertUnorderedList")
+                format("Numbered List", "list.number", "insertOrderedList")
+                Button {
+                    link = ""
+                    askingForLink = true
+                } label: {
+                    Image(systemName: "link").editorToolTarget()
+                }
+                .help("Insert Link").accessibilityLabel("Insert Link")
+                Button {
+                    insertingImage = true
+                } label: {
+                    Image(systemName: "photo").editorToolTarget()
+                }
+                .help("Insert Image").accessibilityLabel("Insert Image")
+                Divider()
+                format("Undo", "arrow.uturn.backward", "undo")
+                format("Redo", "arrow.uturn.forward", "redo")
+            }
+            .buttonStyle(.borderless)
+            .disabled(!editor.ready)
+            #if os(macOS)
+                .padding(.vertical, 3).padding(.horizontal, 6)
+            #endif
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        #if os(macOS)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+        #endif
     }
 
     private func format(_ label: String, _ symbol: String, _ command: String) -> some View {

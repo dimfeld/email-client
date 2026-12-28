@@ -355,7 +355,7 @@ struct ComposerView: View {
         }
     }
 
-    private nonisolated static func readFiles(_ urls: [URL], existing: [OutgoingFile]) async throws
+    fileprivate nonisolated static func readFiles(_ urls: [URL], existing: [OutgoingFile]) async throws
         -> [OutgoingFile]
     {
         guard existing.count + urls.count <= OutgoingFile.countLimit else { throw MailError.attachmentLimit }
@@ -512,7 +512,12 @@ private struct FileStrip: View {
         @State private var closing = false
         @State private var confirmSend = false
         @State private var issue: String?
-        @FocusState private var editing: Bool
+        @State private var editor = MessageEditor()
+        @State private var showFormatting = false
+        @State private var showRecipients = false
+        @State private var choosingFiles = false
+        @State private var importing = false
+        @State private var preview: URL?
         @Environment(Mailbox.self) private var box
         @Environment(MailNavigation.self) private var nav
         @Environment(\.scenePhase) private var scenePhase
@@ -522,8 +527,10 @@ private struct FileStrip: View {
             self.thread = thread
         }
 
-        private var hasText: Bool {
+        private var hasContent: Bool {
             !mail.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || mail.html?.localizedCaseInsensitiveContains("<img") == true
+                || !(mail.files ?? []).isEmpty
         }
 
         private var recipients: String {
@@ -534,11 +541,20 @@ private struct FileStrip: View {
             VStack(alignment: .leading, spacing: 4) {
                 Divider()
                 HStack {
-                    Label(recipients.isEmpty ? "Add a recipient in the full composer" : recipients,
-                        systemImage: mail.mode == .replyAll ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left")
+                    Button {
+                        showRecipients.toggle()
+                    } label: {
+                        Label(
+                            recipients.isEmpty ? "Add Recipients" : recipients,
+                            systemImage: mail.mode == .replyAll
+                                ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left"
+                        )
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
+                        .mailTapTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Edit recipients")
                     Spacer()
                     Button("Expand Reply", systemImage: "arrow.up.left.and.arrow.down.right") {
                         finish(.expand)
@@ -547,34 +563,73 @@ private struct FileStrip: View {
                     .mailTapTarget()
                 }
 
-                TextEditor(text: $mail.text)
-                    .focused($editing)
-                    .accessibilityLabel("Reply")
-                    .frame(height: 80)
-                    .scrollContentBackground(.hidden)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                if showRecipients {
+                    HStack {
+                        recipient("To", text: $mail.to)
+                        recipient("Cc", text: $mail.cc)
+                    }
+                    recipient("Bcc", text: $mail.bcc)
+                }
+                if let files = mail.files, !files.isEmpty {
+                    FileStrip(files: files, open: openFile) { id in
+                        mail.files?.removeAll { $0.id == id }
+                    }
+                }
+                RichMessageEditor(
+                    editor: editor, mail: $mail, compact: true, showsFormatting: showFormatting
+                )
+                .background(.background, in: RoundedRectangle(cornerRadius: 8))
 
                 if let issue {
                     Text(issue).font(.callout).foregroundStyle(.secondary)
                 }
 
                 HStack {
-                    Button(hasText ? "Save and Close" : "Close") { finish(.close) }
+                    Button("Attach Files", systemImage: "paperclip") { choosingFiles = true }
+                        .labelStyle(.iconOnly)
+                        .mailTapTarget()
+                    Button("Formatting", systemImage: "textformat") { showFormatting.toggle() }
+                        .labelStyle(.iconOnly)
+                        .mailTapTarget()
+                        .accessibilityAddTraits(showFormatting ? .isSelected : [])
                     Spacer()
+                    Button("Save and Close", systemImage: "xmark") { finish(.close) }
+                        .labelStyle(.iconOnly)
+                        .mailTapTarget()
                     Button("Send", systemImage: "paperplane.fill") { confirmSend = true }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!hasText || !mail.hasRecipient)
+                        .disabled(!hasContent || !mail.hasRecipient || !editor.ready)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
             .background(.regularMaterial)
-            .disabled(closing)
-            .task { editing = true }
-            .onChange(of: mail.text) {
+            .disabled(closing || importing)
+            .onChange(of: editor.ready) { _, ready in
+                if ready { editor.focus() }
+            }
+            .fileImporter(
+                isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true
+            ) { result in
+                importing = true
+                Task {
+                    defer { importing = false }
+                    do {
+                        let previous = mail.files ?? []
+                        let added = try await ComposerView.readFiles(result.get(), existing: previous)
+                        mail.files = previous + added
+                        await saveDraft()
+                    } catch { issue = error.localizedDescription }
+                }
+            }
+            .quickLookPreview($preview)
+            .onChange(of: preview) { old, value in
+                if value == nil, let old { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
+            }
+            .onChange(of: mail) {
                 if nav.inlineReplies[thread]?.id == mail.id { nav.inlineReplies[thread] = mail }
             }
-            .task(id: mail.text) {
+            .task(id: mail) {
                 do {
                     try await Task.sleep(for: .milliseconds(700))
                     await saveDraft()
@@ -595,14 +650,38 @@ private struct FileStrip: View {
                 Button(box.offline ? "Send When Online" : "Send") { finish(.send) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("To: \(mail.to)" + (mail.cc.isEmpty ? "" : "\nCc: \(mail.cc)"))
+                Text([
+                    "To  \(mail.to)",
+                    mail.cc.isEmpty ? nil : "Cc  \(mail.cc)",
+                    mail.bcc.isEmpty ? nil : "Bcc  \(mail.bcc)",
+                    "You have 10 seconds to undo after the server queues it.",
+                ].compactMap { $0 }.joined(separator: "\n"))
+            }
+        }
+
+        private func recipient(_ label: String, text: Binding<String>) -> some View {
+            TextField(label, text: text)
+                .accessibilityLabel(label)
+                .keyboardType(.emailAddress)
+                .textContentType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+        }
+
+        private func openFile(_ file: OutgoingFile) {
+            Task {
+                do {
+                    let bytes = try await box.draftFile(file, in: mail)
+                    preview = try AppSession.preview(bytes, filename: file.filename)
+                } catch { issue = error.localizedDescription }
             }
         }
 
         private enum Action { case close, expand, send }
 
         private func saveDraft() async {
-            guard !closing, hasText || box.state.drafts.contains(where: { $0.id == mail.id }) else { return }
+            guard !closing, hasContent || box.state.drafts.contains(where: { $0.id == mail.id }) else { return }
             do {
                 try await box.save(mail, send: false)
             } catch {
@@ -615,10 +694,10 @@ private struct FileStrip: View {
             closing = true
             Task {
                 do {
-                    if action == .send || hasText || box.state.drafts.contains(where: { $0.id == mail.id }) {
+                    try await editor.flush()
+                    if action == .send || hasContent || box.state.drafts.contains(where: { $0.id == mail.id }) {
                         try await box.save(mail, send: action == .send)
                     }
-                    editing = false
                     if nav.inlineReplies[thread]?.id == mail.id {
                         nav.inlineReplies.removeValue(forKey: thread)
                     }
