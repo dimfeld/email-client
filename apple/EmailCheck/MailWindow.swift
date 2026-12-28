@@ -282,6 +282,7 @@ struct MailWindow: View {
         private let compact = false
     #endif
     @State private var navigation = MailNavigation()
+    @State private var notificationIssue: String?
     @State private var columns = NavigationSplitViewVisibility.all
     @FocusState private var focusedPane: MailPane?
 
@@ -333,13 +334,15 @@ struct MailWindow: View {
                 if ApplePush.shared.destination == destination { ApplePush.shared.destination = nil }
             }
             guard destination.serverId == box.state.info.serverId else { return }
+            notificationIssue = nil
             do {
                 try await box.openSource(destination.source)
                 try Task.checkCancellation()
                 navigation.open(destination.source)
             } catch is CancellationError {
             } catch {
-                box.alert = error.localizedDescription
+                guard !Task.isCancelled else { return }
+                notificationIssue = error.localizedDescription
             }
         }
         .task(id: session.route?.id) {
@@ -516,6 +519,20 @@ struct MailWindow: View {
             MailScheduleView(calendar: nav.schedule)
                 .panelSize(width: 410, height: 570)
                 .environment(navigation)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let notificationIssue {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Cannot Open Email from Notification").font(.headline)
+                        Text(notificationIssue).font(.callout)
+                    }
+                    Spacer()
+                    Button("Dismiss") { self.notificationIssue = nil }
+                }
+                .padding()
+                .background(.regularMaterial)
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
