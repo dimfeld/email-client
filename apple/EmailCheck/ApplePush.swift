@@ -158,34 +158,39 @@ final class ApplePushDelegate: NSObject, PushApplicationDelegate, UNUserNotifica
     #endif
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {
-        let info = response.notification.request.content.userInfo
-        guard let serverId = info["serverId"] as? String,
-              let account = info["account"] as? String,
-              let key = info["key"] as? String,
-              let message = info["message"] as? String else { return }
-        let source = TodoSource(account: account, key: key, message: message)
-        let identifier = response.actionIdentifier
-        if identifier == UNNotificationDefaultActionIdentifier {
-            await MainActor.run {
-                ApplePush.shared.destination = .init(serverId: serverId, source: source)
-            }
-            return
-        }
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
         let content = response.notification.request.content
+        let info = content.userInfo
+        let serverId = info["serverId"] as? String
+        let account = info["account"] as? String
+        let key = info["key"] as? String
+        let message = info["message"] as? String
+        let identifier = response.actionIdentifier
         let subject = content.subtitle.isEmpty ? "Follow up on email" : content.subtitle
         let actionIDs = info["actionIds"] as? [String: String]
-        let id = actionIDs?[identifier].flatMap(UUID.init(uuidString:)) ?? UUID()
-        let action: MailAction?
-        switch identifier {
-        case Self.archive: action = .archive
-        case Self.read: action = .markRead
-        case Self.snooze: action = .snooze
-        case Self.todo: action = nil
-        default: return
+
+        Task { @MainActor in
+            // UIKit updates the app snapshot when the response completes.
+            defer { completionHandler() }
+            guard let serverId, let account, let key, let message else { return }
+            let source = TodoSource(account: account, key: key, message: message)
+            if identifier == UNNotificationDefaultActionIdentifier {
+                ApplePush.shared.destination = .init(serverId: serverId, source: source)
+                return
+            }
+            let action: MailAction?
+            switch identifier {
+            case Self.archive: action = .archive
+            case Self.read: action = .markRead
+            case Self.snooze: action = .snooze
+            case Self.todo: action = nil
+            default: return
+            }
+            let id = actionIDs?[identifier].flatMap(UUID.init(uuidString:)) ?? UUID()
+            await Self.queue(action, id: id, source: source, serverId: serverId, subject: subject)
         }
-        await Self.queue(action, id: id, source: source, serverId: serverId, subject: subject)
     }
 
     @MainActor
