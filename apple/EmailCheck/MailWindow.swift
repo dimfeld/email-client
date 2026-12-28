@@ -276,6 +276,7 @@ struct MailWindow: View {
     #if os(iOS)
         @Environment(\.horizontalSizeClass) private var sizeClass
         @State private var narrowWindow = false
+        @State private var readerVisible = false
         private var compact: Bool { sizeClass == .compact }
     #else
         static let minimumWidth: CGFloat = 840
@@ -452,7 +453,7 @@ struct MailWindow: View {
 
     private var showsToastInReader: Bool {
         #if os(iOS)
-            readerRow != nil && (!compact || navigation.compactColumn == .detail)
+            readerVisible && readerRow != nil
         #else
             false
         #endif
@@ -475,7 +476,11 @@ struct MailWindow: View {
             Reader(row: row, focusedPane: $focusedPane)
                 .id(row.id)
                 #if os(iOS)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { changeToast }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if showsToastInReader { changeToast }
+                    }
+                    .onAppear { readerVisible = true }
+                    .onDisappear { readerVisible = false }
                 #endif
         } else if navigation.order.isEmpty {
             ContentUnavailableView("No Conversation Selected", systemImage: "envelope.open")
