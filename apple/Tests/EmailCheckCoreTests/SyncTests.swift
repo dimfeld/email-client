@@ -14,6 +14,26 @@ func waitForSync(_ condition: () async -> Bool) async throws {
 
 @MainActor
 struct SyncTests {
+    @Test(arguments: [true, false])
+    func openingMailKeepsItAvailableAfterAnOlderRefresh(saved: Bool) async throws {
+        let disk = TemporaryCache()
+        let thread = makeThread()
+        let cache = try disk.open()
+        if saved { try await cache.accept([thread], requested: [thread.id]) }
+        let box = try await Mailbox(cache: cache, service: FixtureService([thread]))
+        let source = TodoSource(account: thread.id.account, key: thread.id.key, message: thread.messages[0].id)
+
+        // This refresh started before the user opened the email.
+        let manifest = makeManifest([])
+        let requestedExtras = box.state.info.requestedExtras
+        try await box.openSource(source)
+        try await cache.finish(manifest, library: nil, requestedExtras: requestedExtras)
+        await box.reload()
+
+        #expect(box.state.rows[thread.id] != nil)
+        #expect(try await cache.thread(thread.id)?.messages.first?.id == source.message)
+    }
+
     @Test func oneListenerCoalescesChangesAndRecoversAfterDisconnect() async throws {
         let disk = TemporaryCache()
         let thread = makeThread()

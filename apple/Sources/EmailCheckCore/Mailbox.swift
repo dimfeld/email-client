@@ -273,7 +273,8 @@ final class Mailbox {
 
     func openSource(_ source: TodoSource) async throws {
         let id = source.thread
-        if try await cache.thread(id)?.messages.contains(where: { $0.id == source.message }) == true {
+        if try await cache.rememberSavedSource(source) {
+            await reload()
             return
         }
         try checkActive()
@@ -282,8 +283,7 @@ final class Mailbox {
         guard let thread = threads.first, thread.id == id,
             thread.messages.contains(where: { $0.id == source.message })
         else { throw MailError.missingThread }
-        try await cache.accept([thread], requested: [id])
-        try await cache.remember([id])
+        try await cache.accept([thread], requested: [id], remember: true)
         await reload()
         guard state.rows[id] != nil else { throw MailError.missingThread }
     }

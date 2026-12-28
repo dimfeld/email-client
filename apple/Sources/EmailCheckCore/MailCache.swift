@@ -229,13 +229,14 @@ actor MailCache {
 
     // Save each page before requesting the next one. Missing rows were deleted on
     // the server between the manifest and the request for the corresponding bodies.
-    func accept(_ page: [MailThread], requested: [ThreadID]) throws {
+    func accept(_ page: [MailThread], requested: [ThreadID], remember: Bool = false) throws {
         let ids = Set(page.map(\.id))
         guard ids.isSubset(of: requested), ids.count == page.count else { throw MailError.invalidResponse }
         try update { next in
             for id in requested where !ids.contains(id) { try remove(id, from: &next) }
             for item in page { try store(item, in: &next) }
-            if ids.count != requested.count { try db.save(next.info, for: "info") }
+            if remember { next.info.remember(page.map(\.id)) }
+            if remember || ids.count != requested.count { try db.save(next.info, for: "info") }
         }
     }
 
@@ -286,6 +287,14 @@ actor MailCache {
             next.info.remember(ids)
             try db.save(next.info, for: "info")
         }
+    }
+
+    func rememberSavedSource(_ source: TodoSource) throws -> Bool {
+        guard try thread(source.thread)?.messages.contains(where: { $0.id == source.message }) == true else {
+            return false
+        }
+        try remember([source.thread])
+        return true
     }
 
     func setPinned(_ id: ThreadID, pinned: Bool) throws {
