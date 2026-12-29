@@ -1,5 +1,7 @@
-import QuickLook
 import SwiftUI
+#if os(iOS)
+    import UniformTypeIdentifiers
+#endif
 
 struct Reader: View {
     let row: ThreadSummary
@@ -527,7 +529,10 @@ private struct AttachmentView: View {
     let message: String
     let file: Attachment
     @Environment(Mailbox.self) private var box
-    @State private var preview: URL?
+    #if os(iOS)
+        @State private var export: AttachmentDocument?
+        @State private var showingExporter = false
+    #endif
     @State private var loading = false
     @State private var issue: String?
 
@@ -541,7 +546,12 @@ private struct AttachmentView: View {
                 defer { loading = false }
                 do {
                     let data = try await box.attachment(file, message: message, in: thread)
-                    preview = try AppSession.preview(data, filename: file.filename)
+                    #if os(macOS)
+                        try AppSession.saveToDownloads(data, filename: file.filename)
+                    #else
+                        export = AttachmentDocument(data: data)
+                        showingExporter = true
+                    #endif
                 } catch { issue = error.localizedDescription }
             }
         } label: {
@@ -560,23 +570,28 @@ private struct AttachmentView: View {
                 if loading {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: saved ? "eye" : "arrow.down.circle")
+                    Image(systemName: "arrow.down.circle")
                 }
             }
             .padding(12)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .help(saved ? "Preview \(name)" : "Download and Preview \(name)")
+        .help("Download \(name)")
         .disabled(loading)
-        .quickLookPreview($preview)
-        .onChange(of: preview) { old, value in
-            if value == nil, let old {
-                try? FileManager.default.removeItem(at: old.deletingLastPathComponent())
+        #if os(iOS)
+            .fileExporter(
+                isPresented: $showingExporter, document: export, contentType: .data,
+                defaultFilename: AppSession.attachmentFilename(file.filename)
+            ) { result in
+                if case .failure(let error) = result { issue = error.localizedDescription }
             }
-        }
+            .onChange(of: showingExporter) { _, showing in
+                if !showing { export = nil }
+            }
+        #endif
         .alert(
-            "Cannot Open Attachment",
+            "Cannot Save Attachment",
             isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })
         ) {
             Button("OK", role: .cancel) {}
@@ -585,6 +600,26 @@ private struct AttachmentView: View {
         }
     }
 }
+
+#if os(iOS)
+    private struct AttachmentDocument: FileDocument {
+        static let readableContentTypes: [UTType] = [.data]
+        let data: Data
+
+        init(data: Data) { self.data = data }
+
+        init(configuration: ReadConfiguration) throws {
+            guard let data = configuration.file.regularFileContents else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            self.data = data
+        }
+
+        func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+            FileWrapper(regularFileWithContents: data)
+        }
+    }
+#endif
 
 private struct ExtractedTodoButton: View {
     let item: ExtractedItem

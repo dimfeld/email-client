@@ -173,13 +173,41 @@ final class AppSession {
     static func preview(_ data: Data, filename: String) throws -> URL {
         let folder = previewFolder.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = filename.components(
-            separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
-        ).joined(separator: "_")
-        let path = folder.appending(component: name.isEmpty || name.hasPrefix(".") ? "Attachment" : name)
+        let path = folder.appending(component: attachmentFilename(filename))
         try data.write(to: path, options: .atomic)
         return path
     }
+
+    static func attachmentFilename(_ filename: String) -> String {
+        let name = filename.components(
+            separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
+        ).joined(separator: "_")
+        return name.isEmpty || name.hasPrefix(".") ? "Attachment" : name
+    }
+
+    #if os(macOS)
+        static func saveToDownloads(_ data: Data, filename: String) throws {
+            let folder = try FileManager.default.url(
+                for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let name = attachmentFilename(filename)
+            let stem = (name as NSString).deletingPathExtension
+            let fileExtension = (name as NSString).pathExtension
+            var number = 1
+            var destination = folder.appending(component: name)
+            while true {
+                do {
+                    try data.write(to: destination, options: .withoutOverwriting)
+                    return
+                } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                    number += 1
+                    destination = folder.appending(component: "\(stem) \(number)")
+                    if !fileExtension.isEmpty {
+                        destination.appendPathExtension(fileExtension)
+                    }
+                }
+            }
+        }
+    #endif
 }
 
 enum Connectivity {
