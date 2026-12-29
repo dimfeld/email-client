@@ -186,7 +186,7 @@ final class AppSession {
     }
 
     #if os(macOS)
-        static func saveToDownloads(_ data: Data, filename: String) throws {
+        static func saveToDownloads(_ data: Data, filename: String) throws -> URL {
             let folder = try FileManager.default.url(
                 for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let name = attachmentFilename(filename)
@@ -197,7 +197,7 @@ final class AppSession {
             while true {
                 do {
                     try data.write(to: destination, options: .withoutOverwriting)
-                    return
+                    return destination
                 } catch let error as CocoaError where error.code == .fileWriteFileExists {
                     number += 1
                     destination = folder.appending(component: "\(stem) \(number)")

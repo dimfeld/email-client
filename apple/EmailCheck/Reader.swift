@@ -1,5 +1,7 @@
 import SwiftUI
-#if os(iOS)
+#if os(macOS)
+    import AppKit
+#elseif os(iOS)
     import UniformTypeIdentifiers
 #endif
 
@@ -547,7 +549,8 @@ private struct AttachmentView: View {
                 do {
                     let data = try await box.attachment(file, message: message, in: thread)
                     #if os(macOS)
-                        try AppSession.saveToDownloads(data, filename: file.filename)
+                        let destination = try AppSession.saveToDownloads(data, filename: file.filename)
+                        NSWorkspace.shared.activateFileViewerSelecting([destination])
                     #else
                         export = AttachmentDocument(data: data)
                         showingExporter = true
