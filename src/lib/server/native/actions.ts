@@ -16,16 +16,27 @@ import {
 import { getEmailRowId, listAccounts, setThreadSnooze } from '../db';
 import { queueGmailAccountWork } from '../gmail-account-queue';
 import { applyGmailMessageAction, labelChanges } from '../gmail-actions';
-import { googleApiRequest } from '../google-api';
+import { GoogleApiError, googleApiRequest, isGoogleRateLimitError } from '../google-api';
 import { readThreads, snapshot } from './mail';
 
 export class ClientError extends Error {
   constructor(
     readonly status: number,
-    message: string
+    message: string,
+    readonly retryAfterSeconds?: number
   ) {
     super(message);
   }
+}
+
+const gmailRetryTimes = new WeakMap<DatabaseSync, Map<string, number>>();
+
+function gmailRateLimit(retryAfterMs: number) {
+  return new ClientError(
+    429,
+    'Gmail is limiting requests. Email Check will try again during sync.',
+    Math.ceil(retryAfterMs / 1000)
+  );
 }
 
 const identifier = z.string().min(1).max(1024);
@@ -129,6 +140,14 @@ export function changeMail(
     const record = receipt(db, command);
     if (!record.complete) {
       const account = connectedAccount(db, thread.account);
+      let retryTimes = gmailRetryTimes.get(db);
+      if (!retryTimes) gmailRetryTimes.set(db, (retryTimes = new Map()));
+      const retryTime = retryTimes.get(account.email);
+      if (retryTime !== undefined) {
+        const remaining = retryTime - Date.now();
+        if (remaining > 0) throw gmailRateLimit(remaining);
+        retryTimes.delete(account.email);
+      }
       const lookup = db.prepare(`SELECT id, deleted_at, labels_json FROM emails
         WHERE account_email = ? AND thread_key = ? AND gmail_id = ?`);
       // Resolve *all* targets before the first write. Never apply an old action
@@ -146,22 +165,30 @@ export function changeMail(
               },
             ];
       });
-      if (action === 'snooze' || action === 'unsnooze') {
-        await changeSnooze(db, command, account, targets, request);
-      } else {
-        for (const { labels, gmailId } of targets) {
-          if (action !== 'delete') {
-            const change = labelChanges[action];
-            // On partial failure the server has already saved each successful change.
-            if (
-              'addLabelIds' in change
-                ? labels.includes(change.addLabelIds[0])
-                : !labels.includes(change.removeLabelIds[0])
-            )
-              continue;
+      try {
+        if (action === 'snooze' || action === 'unsnooze') {
+          await changeSnooze(db, command, account, targets, request);
+        } else {
+          for (const { labels, gmailId } of targets) {
+            if (action !== 'delete') {
+              const change = labelChanges[action];
+              // On partial failure the server has already saved each successful change.
+              if (
+                'addLabelIds' in change
+                  ? labels.includes(change.addLabelIds[0])
+                  : !labels.includes(change.removeLabelIds[0])
+              )
+                continue;
+            }
+            await applyGmailMessageAction(db, account, gmailId, action, request);
           }
-          await applyGmailMessageAction(db, account, gmailId, action, request);
         }
+      } catch (error) {
+        if (!(error instanceof GoogleApiError) || !isGoogleRateLimitError(error)) throw error;
+        // Keep the wait outside the queue so Gmail history work can still run.
+        const retryAfterMs = Math.max(1000, error.retryAfterMs ?? 15_000);
+        retryTimes.set(account.email, Date.now() + retryAfterMs);
+        throw gmailRateLimit(retryAfterMs);
       }
       record.save();
     }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'bun:test';
+import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { simpleParser } from 'mailparser';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -25,7 +25,7 @@ import {
   sendNextDraft,
   undoQueuedDraft,
 } from '../composer';
-import type { googleApiRequest } from '../google-api';
+import { GoogleApiError, type googleApiRequest } from '../google-api';
 import { createNote } from '../notes';
 import { createTodo } from '../todos';
 import { handleNativeRequest } from './api';
@@ -466,6 +466,61 @@ it('retries only unfinished messages after a partial Gmail error', async () => {
   expect(await failed.text()).not.toContain('private-google-diagnostics');
   expect(await (await api('change', command)).json()).toEqual({ thread: null });
   expect(calls.map((url) => url.split('/').at(-2))).toEqual(['original', 'late', 'late']);
+});
+
+it.each([
+  ['archive', 403, 'userRateLimitExceeded'],
+  ['delete', 429, 'Too many requests'],
+] as const)('keeps a rate-limited %s pending for that account', async (action, status, message) => {
+  upsertEmails(db, account, [{ ...original, id: 'next', threadId: 'next' }]);
+  upsertAccount(db, { email: second, refreshToken: 'private-refresh' });
+  let rateLimited = true;
+  google = (async (target, url) => {
+    calls.push(url);
+    if (rateLimited && target.email === account) throw new GoogleApiError(message, status, 60_000);
+    return {};
+  }) as typeof googleApiRequest;
+
+  const command = { id: randomUUID(), thread: id, messages: ['original'], action };
+  const limited = await api('change', command);
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get('retry-after')).toBe('60');
+  expect(readThreads(db, [id])[0].messages[0].labels).toContain('INBOX');
+  const receipt = db.prepare('SELECT id FROM native_receipts WHERE id = ?');
+  expect(receipt.all(command.id)).toEqual([]);
+
+  expect((await api('change', command)).status).toBe(429);
+  const next = { id: randomUUID(), thread: { account, key: 't:next' }, messages: ['next'], action };
+  expect((await api('change', next)).status).toBe(429);
+  expect(calls).toHaveLength(1);
+
+  const other = { ...command, id: randomUUID(), thread: { ...id, account: second } };
+  expect((await api('change', other)).status).toBe(200);
+  expect(calls).toHaveLength(2);
+
+  rateLimited = false;
+  const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+  try {
+    expect((await api('change', command)).status).toBe(200);
+    expect(receipt.all(command.id)).toEqual([{ id: command.id }]);
+    expect(calls).toHaveLength(3);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('still reports a Gmail permission failure as a conflict', async () => {
+  google = (async () => {
+    throw new GoogleApiError('Insufficient permissions', 403);
+  }) as typeof googleApiRequest;
+  const result = await api('change', {
+    id: randomUUID(),
+    thread: id,
+    messages: ['original'],
+    action: 'archive',
+  });
+  expect(result.status).toBe(409);
+  expect(result.headers.get('retry-after')).toBeNull();
 });
 
 it('requires the matching account and message to download an attachment', async () => {

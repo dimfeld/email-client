@@ -220,8 +220,12 @@ export async function handleNativeRequest(
         return failure(404, 'This operation is not available.');
     }
   } catch (error) {
-    if (error instanceof ClientError || error instanceof DraftError)
-      return failure(error.status, error.message);
+    if (error instanceof ClientError || error instanceof DraftError) {
+      const response = failure(error.status, error.message);
+      if (error instanceof ClientError && error.retryAfterSeconds !== undefined)
+        response.headers.set('retry-after', String(error.retryAfterSeconds));
+      return response;
+    }
     if (error instanceof NoteConflictError || error instanceof CalendarResponseError)
       return failure(409, error.message);
     if (error instanceof PimValidationError) return failure(400, error.message);
