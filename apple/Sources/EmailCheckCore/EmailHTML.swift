@@ -21,6 +21,36 @@ struct RemoteImageRules {
 }
 
 struct EmailHTML {
+    // A JavaScript function that scales a message that is too wide to fit the web view.
+    // It returns the visible height of the message. It is safe to call more than once.
+    static let fitToWidth = #"""
+        (() => {
+            const page = document.documentElement, body = document.body
+            // The email can put its own styles on the body element. Keep them.
+            const style = body.getAttribute('style') ?? ''
+            const set = (name, value) => body.style.setProperty(name, value, 'important')
+            return () => {
+                body.setAttribute('style', style)
+                const available = page.clientWidth
+                let width = page.scrollWidth
+                if (!available || width <= available) return body.scrollHeight
+                set('box-sizing', 'border-box')
+                set('display', 'flow-root')
+                set('margin', '0')
+                set('min-width', '0')
+                set('max-width', 'none')
+                set('height', 'auto')
+                set('min-height', '0')
+                set('width', width + 'px')
+                // Content with a relative width can grow with the body. Measure again for the scale.
+                width = Math.max(width, body.scrollWidth)
+                set('transform-origin', 'top left')
+                set('transform', `scale(${available / width})`)
+                return Math.ceil(body.scrollHeight * available / width)
+            }
+        })()
+        """#
+
     static func document(
         _ html: String, allowRemote: Bool, inline: [String: String], darkMode: Bool = false,
         readerMode: Bool = false
@@ -41,6 +71,9 @@ struct EmailHTML {
         ).replacingOccurrences(
             of: #"\(\s*prefers-color-scheme\s*:\s*light\s*\)"#,
             with: darkMode ? inactiveQuery : activeQuery, options: queryOptions)
+        // A sender's viewport width must not replace the app's viewport.
+        content = content.replacingOccurrences(
+            of: #"<meta\b[^>]*\bname\s*=\s*["']?viewport\b[^>]*>"#, with: "", options: queryOptions)
 
         for (id, dataURL) in inline {
             let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
@@ -59,10 +92,9 @@ struct EmailHTML {
             :is([background],[style*="url("]) :is(img,video,canvas,[background],[style*="url("]){filter:none}
             """ : ""
         let head = """
-            <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src \(sources); font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;min-width:0}html{color-scheme:\(canvasScheme)}body{background:Canvas;color:CanvasText;font-family:system-ui;overflow-wrap:anywhere}img,table{max-width:100%!important}img{height:auto!important}pre{white-space:pre-wrap}\(inversionStyles)</style>
+            <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src \(sources); font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;min-width:0}html{color-scheme:\(canvasScheme)}body{background:Canvas;color:CanvasText;font-family:system-ui;overflow-wrap:anywhere}img,table{max-width:100%!important}img{height:auto!important}pre{white-space:pre-wrap}\(inversionStyles)</style>
             """
         let readerStyles = readerMode ? """
-            <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
             body,p,div,span,font,li,td,th,blockquote,a{line-height:1.4!important;overflow-wrap:anywhere!important}
             table,td,th{min-width:0!important}

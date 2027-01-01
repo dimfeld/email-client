@@ -149,6 +149,12 @@ private struct EmailWebView: PlatformWebView {
     #endif
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        // iOS cannot scroll a message sideways, so scale a wide message to fit.
+        #if os(iOS)
+            private static let measureHeight = EmailHTML.fitToWidth
+        #else
+            private static let measureHeight = "() => document.body.scrollHeight"
+        #endif
         var document = ""
         var height: Binding<CGFloat>
         let openURL: OpenURLAction
@@ -167,12 +173,16 @@ private struct EmailWebView: PlatformWebView {
             webView.evaluateJavaScript("""
                 document.querySelectorAll('input, textarea, select').forEach(field => field.inert = true)
                 document.querySelectorAll('[contenteditable]').forEach(item => item.removeAttribute('contenteditable'))
-                new ResizeObserver(() => window.webkit.messageHandlers.contentHeight.postMessage(document.body.scrollHeight)).observe(document.body)
+                window.emailHeight = \(Self.measureHeight)
+                const observer = new ResizeObserver(() => window.webkit.messageHandlers.contentHeight.postMessage(window.emailHeight()))
+                observer.observe(document.body)
+                // A fitted body has a fixed width. Watch the page for width changes, such as rotation.
+                observer.observe(document.documentElement)
                 """)
             Task { @MainActor in
                 for delay in [0.0, 0.5, 2.0, 5.0] {
                     if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-                    if let value = try? await webView.evaluateJavaScript("document.body.scrollHeight") as? NSNumber {
+                    if let value = try? await webView.evaluateJavaScript("window.emailHeight()") as? NSNumber {
                         height.wrappedValue = max(40, CGFloat(truncating: value))
                     }
                 }

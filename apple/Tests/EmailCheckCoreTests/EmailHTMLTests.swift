@@ -54,5 +54,19 @@ import Testing
     #expect(reader.contains("line-height:1.4!important"))
     #expect(reader.contains("img-src data:;"))
     #expect(reader.contains(html))
-    #expect(!original.contains("width=device-width"))
+    #expect(original.contains("width=device-width"))
+}
+
+@Test func htmlDocumentReplacesTheSenderViewport() {
+    let html = """
+        <head><META content="width=600" NAME='viewport'><meta name=viewport content="width=700"/></head>
+        <meta name="author" content="Jane"><p>Text</p>
+        """
+    for readerMode in [false, true] {
+        let document = EmailHTML.document(html, allowRemote: false, inline: [:], readerMode: readerMode)
+        #expect(!document.contains("width=600"))
+        #expect(!document.contains("width=700"))
+        #expect(document.components(separatedBy: "width=device-width").count == 2)
+        #expect(document.contains("<meta name=\"author\" content=\"Jane\">"))
+    }
 }
